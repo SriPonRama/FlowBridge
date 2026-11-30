@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.env
+.env.*
+!.env.example
+*.json
+*.key
+*.pem
+credentials/
+tmp_audio/
