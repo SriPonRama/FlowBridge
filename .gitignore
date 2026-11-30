@@ -16,6 +16,7 @@ build/
 local.properties
 *.apk
 !website/public/downloads/flowbridge.apk
+!website/public/downloads/flowbridge-wearos.apk
 *.aab
 *.keystore
 *.jks

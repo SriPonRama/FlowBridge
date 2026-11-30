@@ -33,12 +33,12 @@ export const downloads: DownloadsConfig = {
     releaseDate: '2026-11-30',
   },
   wearos: {
-    available: false,
-    version: null,
-    fileSize: null,
-    url: null,
-    sha256: null,
-    releaseDate: null,
+    available: true,
+    version: '1.0.0-beta.1',
+    fileSize: '2.7 MB',
+    url: '/downloads/flowbridge-wearos.apk',
+    sha256: '6edcdd23d22c138ef279b58454304384e7100be87a1c278d7a9674dae5439b8c',
+    releaseDate: '2026-11-30',
   },
   comingSoonMessage:
     'Signed release APKs are being prepared for GitHub Releases. Downloads will activate once verified release assets are published.',
