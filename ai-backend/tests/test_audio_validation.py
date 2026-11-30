@@ -1,8 +1,14 @@
+import struct
 import pytest
 
 from app.config import Settings
 from app.services.audio_validation import AudioValidationError, validate_wav_bytes
-from app.utils.audio import build_wav_header, private_temp_wav_file
+from app.utils.audio import (
+    AudioNormalizationError,
+    build_wav_header,
+    normalize_tts_audio_to_canonical_wav,
+    private_temp_wav_file,
+)
 
 
 def make_valid_wav(pcm_byte_count: int = 32_000, **header_kwargs) -> bytes:
@@ -74,3 +80,83 @@ def test_private_temp_wav_file_cleans_up_even_on_exception():
     assert captured_path is not None
     assert not captured_path.exists()
     assert not captured_path.parent.exists()
+
+
+def test_normalize_16khz_wav_passthrough_and_canonical_header():
+    settings = Settings(_env_file=None)
+    wav_16k = make_valid_wav(32_000)
+
+    normalized = normalize_tts_audio_to_canonical_wav(wav_16k, mime_type="audio/wav")
+    assert normalized.was_resampled is False
+    assert normalized.source_sample_rate_hz == 16_000
+    assert normalized.target_sample_rate_hz == 16_000
+    assert normalized.duration_millis == 1_000
+
+    parsed = validate_wav_bytes(normalized.wav_bytes, settings)
+    assert parsed.sample_rate_hz == 16_000
+    assert parsed.channel_count == 1
+
+
+def test_normalize_24khz_wav_resamples_to_16khz_canonical_wav():
+    settings = Settings(_env_file=None)
+    # 1.0 second of 24kHz mono 16-bit PCM = 48,000 bytes
+    pcm_24k = b"\x10\x00" * 24_000
+    wav_24k = build_wav_header(len(pcm_24k), sample_rate_hz=24_000) + pcm_24k
+
+    normalized = normalize_tts_audio_to_canonical_wav(wav_24k, mime_type="audio/wav")
+    assert normalized.was_resampled is True
+    assert normalized.source_sample_rate_hz == 24_000
+    assert normalized.target_sample_rate_hz == 16_000
+    assert normalized.duration_millis == 1_000
+
+    parsed = validate_wav_bytes(normalized.wav_bytes, settings)
+    assert parsed.sample_rate_hz == 16_000
+    assert parsed.pcm_byte_size == 32_000
+
+
+def test_normalize_headerless_pcm_wraps_and_resamples():
+    settings = Settings(_env_file=None)
+    # 0.5 second of 24kHz mono 16-bit raw PCM = 24,000 bytes
+    raw_pcm_24k = b"\x02\x00" * 12_000
+
+    normalized = normalize_tts_audio_to_canonical_wav(
+        raw_pcm_24k,
+        mime_type="audio/l16;codec=pcm;rate=24000",
+    )
+    assert normalized.was_pcm_wrapped is True
+    assert normalized.was_resampled is True
+    assert normalized.duration_millis == 500
+
+    parsed = validate_wav_bytes(normalized.wav_bytes, settings)
+    assert parsed.sample_rate_hz == 16_000
+    assert parsed.pcm_byte_size == 16_000
+
+
+def test_normalize_rejects_invalid_unsupported_empty_and_oversized_audio():
+    # Empty output
+    with pytest.raises(AudioNormalizationError):
+        normalize_tts_audio_to_canonical_wav(b"")
+
+    # Invalid / truncated WAV
+    truncated_wav = build_wav_header(32_000) + (b"\x00" * 100)
+    with pytest.raises(AudioNormalizationError):
+        normalize_tts_audio_to_canonical_wav(truncated_wav, mime_type="audio/wav")
+
+    # Unsupported sample format (IEEE float format=3)
+    float_fmt = struct.pack("<HHIIHH", 3, 1, 16_000, 64_000, 4, 32)
+    float_wav = b"RIFF" + struct.pack("<I", 40) + b"WAVEfmt " + struct.pack("<I", 16) + float_fmt + b"data" + struct.pack("<I", 4) + b"\x00\x00\x00\x00"
+    with pytest.raises(AudioNormalizationError):
+        normalize_tts_audio_to_canonical_wav(float_wav, mime_type="audio/wav")
+
+    # Non-PCM container signature (OGG)
+    with pytest.raises(AudioNormalizationError):
+        normalize_tts_audio_to_canonical_wav(b"OggS\x00\x02" + b"\x00" * 100, mime_type="audio/ogg")
+
+    # Oversized output
+    oversized_wav = make_valid_wav(32_000)
+    with pytest.raises(AudioNormalizationError):
+        normalize_tts_audio_to_canonical_wav(
+            oversized_wav,
+            mime_type="audio/wav",
+            max_audio_file_size=10_000,
+        )

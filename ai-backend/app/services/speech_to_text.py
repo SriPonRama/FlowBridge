@@ -1,8 +1,10 @@
 from abc import ABC, abstractmethod
+import base64
 from pathlib import Path
 
 from app.config import Settings
 from app.models.schemas import IntegrationReadiness, TranscriptionResultSchema
+from app.services.gemini_common import GeminiClientFactory, create_gemini_client, map_gemini_exception
 from app.utils.audio import EXPECTED_CHANNEL_COUNT, EXPECTED_SAMPLE_RATE_HZ
 
 
@@ -150,3 +152,117 @@ class GoogleCloudSpeechToTextProvider(SpeechToTextProvider):
             provider="google_cloud_speech_to_text",
             is_intermediate_verbatim=True,
         )
+
+
+def _extract_gemini_transcript(interaction: object) -> str:
+    output_text = getattr(interaction, "output_text", None)
+    if isinstance(output_text, str) and output_text.strip():
+        return output_text.strip()
+
+    outputs = getattr(interaction, "outputs", None)
+    if isinstance(outputs, (list, tuple)):
+        parts: list[str] = []
+        for item in outputs:
+            text_val = item.get("text") if isinstance(item, dict) else getattr(item, "text", None)
+            if isinstance(text_val, str) and text_val.strip():
+                parts.append(text_val.strip())
+        if parts:
+            return " ".join(parts).strip()
+
+    fallback_text = getattr(interaction, "text", None)
+    if isinstance(fallback_text, str) and fallback_text.strip():
+        return fallback_text.strip()
+    return ""
+
+
+class GeminiSpeechToTextProvider(SpeechToTextProvider):
+    """
+    Google AI Studio / Gemini Developer API Speech-to-Text integration.
+    Uses inline WAV bytes and stateless verbatim transcription for downstream TTS -> Wispr Flow.
+    """
+
+    def __init__(
+        self,
+        settings: Settings,
+        client_factory: GeminiClientFactory | None = None,
+    ):
+        self._settings = settings
+        self._client_factory = client_factory or create_gemini_client
+
+    def readiness(self) -> IntegrationReadiness:
+        if not self._settings.has_valid_gemini_api_key():
+            return IntegrationReadiness(
+                provider="gemini_speech_to_text",
+                configured=False,
+                credentials_present=False,
+                detail="NOT CONFIGURED — Supply GEMINI_API_KEY to enable Gemini STT.",
+            )
+        return IntegrationReadiness(
+            provider="gemini_speech_to_text",
+            configured=True,
+            credentials_present=True,
+            detail=(
+                f"Configured for Gemini ({self._settings.gemini_stt_model}, "
+                f"mode={self._settings.gemini_stt_transcription_mode})."
+            ),
+        )
+
+    def transcribe(
+        self,
+        wav_path: Path,
+        language_code: str,
+        timeout_seconds: float,
+    ) -> TranscriptionResultSchema:
+        if not self._settings.has_valid_gemini_api_key():
+            raise IntegrationNotConfiguredError("Gemini Speech-to-Text API key is not configured.")
+
+        try:
+            client = self._client_factory(self._settings, timeout_seconds)
+        except ImportError as exc:
+            raise ProviderUnavailableError(
+                "google-genai package is not installed in the backend environment.",
+            ) from exc
+
+        encoded_wav = base64.b64encode(wav_path.read_bytes()).decode("ascii")
+        try:
+            interaction = client.interactions.create(
+                model=self._settings.gemini_stt_model,
+                input=[
+                    {
+                        "type": "audio",
+                        "data": encoded_wav,
+                        "mime_type": "audio/wav",
+                    }
+                ],
+                store=not self._settings.gemini_stateless_store,
+                generation_config={
+                    "transcription_config": {
+                        "mode": {"type": self._settings.gemini_stt_transcription_mode},
+                    }
+                },
+                timeout=timeout_seconds,
+            )
+        except Exception as exc:
+            secret = (self._settings.gemini_api_key,) if self._settings.gemini_api_key else ()
+            raise map_gemini_exception(exc, "Gemini Speech-to-Text", secret_values=secret) from exc
+
+        transcript = _extract_gemini_transcript(interaction)
+        if not transcript:
+            raise EmptyTranscriptError()
+
+        return TranscriptionResultSchema(
+            transcript=transcript,
+            language_code=language_code,
+            confidence=None,
+            provider="gemini_speech_to_text",
+            is_intermediate_verbatim=(self._settings.gemini_stt_transcription_mode == "verbatim"),
+        )
+
+
+def build_stt_provider(settings: Settings) -> SpeechToTextProvider:
+    """Instantiate the configured Speech-to-Text provider independently of TTS."""
+    if settings.stt_provider == "gemini":
+        return GeminiSpeechToTextProvider(settings)
+    if settings.stt_provider == "google_cloud":
+        return GoogleCloudSpeechToTextProvider(settings)
+    raise ValueError(f"Unsupported STT_PROVIDER: {settings.stt_provider}")

@@ -2,9 +2,11 @@ package com.flowbridge.companion.wear.data
 
 import com.flowbridge.shared.protocol.AudioTransferResultPayload
 import com.flowbridge.shared.protocol.PolishedTextPayload
+import com.flowbridge.shared.protocol.ProcessingStatusPayload
 import com.flowbridge.shared.protocol.ReplyDeliveryResultPayload
 import com.flowbridge.shared.protocol.ReplySessionCreatedPayload
 import com.flowbridge.shared.protocol.SharedNotificationSummary
+import com.flowbridge.shared.session.ReplySessionStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -131,9 +133,55 @@ class WatchRepositoryTest {
                 completedAtMillis = 2_000L,
             ),
         )
-        val completed = repo.replyFlowState.value as WatchReplyFlowState.Completed
-        assertTrue(completed.success)
-        assertTrue(completed.message.contains("received by phone", ignoreCase = true))
+        val audioReceived = repo.replyFlowState.value as WatchReplyFlowState.AudioReceivedOnPhone
+        assertTrue(audioReceived.message.contains("received by phone", ignoreCase = true))
+        assertTrue(audioReceived.message.contains("not sent to whatsapp yet", ignoreCase = true))
+
+        // Phone updates processing status -> stays distinct from final WhatsApp delivery.
+        repo.onProcessingStatusUpdate(
+            ProcessingStatusPayload(
+                replySessionId = "s-voice",
+                status = ReplySessionStatus.AI_BRIDGING,
+                detail = "TTS audio ready on phone",
+                updatedAtMillis = 2_500L,
+            ),
+        )
+        val progress = repo.replyFlowState.value as WatchReplyFlowState.PhoneWorkflowProgress
+        assertEquals(ReplySessionStatus.AI_BRIDGING, progress.status)
+
+        // Only explicit REPLY_SENT payload completes the WhatsApp send on watch.
+        repo.onDeliveryResult(
+            ReplyDeliveryResultPayload(
+                replySessionId = "s-voice",
+                notificationKey = "k-voice",
+                success = true,
+                completedAtMillis = 3_000L,
+            ),
+        )
+        val delivered = repo.replyFlowState.value as WatchReplyFlowState.Completed
+        assertTrue(delivered.success)
+        assertEquals("Reply sent to Aarav", delivered.message)
+
+        // Stale updates for another session cannot hijack an active flow.
+        repo.setStartingSession("k-new", "Priya", isVoiceMode = true)
+        repo.onSessionCreated(
+            ReplySessionCreatedPayload(
+                replySessionId = "s-new",
+                notificationId = "id-new",
+                notificationKey = "k-new",
+                senderName = "Priya",
+                createdAtMillis = 4_000L,
+            ),
+        )
+        repo.onProcessingStatusUpdate(
+            ProcessingStatusPayload(
+                replySessionId = "s-voice",
+                status = ReplySessionStatus.CANCELLED,
+                detail = "Stale cancel",
+                updatedAtMillis = 4_100L,
+            ),
+        )
+        assertTrue(repo.replyFlowState.value is WatchReplyFlowState.RecordingVoice)
 
         repo.clearReplyFlow()
         assertEquals(WatchReplyFlowState.Idle, repo.replyFlowState.value)

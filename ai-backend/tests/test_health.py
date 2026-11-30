@@ -48,6 +48,8 @@ def test_health_reports_unconfigured_providers_without_leaking_secrets():
     assert parsed.speech_to_text.credentials_present is False
     assert parsed.text_to_speech.configured is False
     assert parsed.text_to_speech.credentials_present is False
+    assert parsed.auth.configured is False
+    assert parsed.auth.credentials_present is False
 
 
 def test_health_reports_ready_when_providers_configured():

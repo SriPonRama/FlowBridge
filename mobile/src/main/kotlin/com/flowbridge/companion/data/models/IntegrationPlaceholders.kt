@@ -101,14 +101,16 @@ object PhaseAIntegrationPlaceholders {
 
     val statusList: List<IntegrationPlaceholderInfo> = listOf(
         IntegrationPlaceholderInfo(
-            name = "TTS Playback Bridge (Phase E4)",
+            name = "Android TTS Playback & Experimental Acoustic Bridge (Phase E4)",
             targetPhase = "Phase E4",
-            summary = "NOT IMPLEMENTED — Isolated TTS playback/routing to Official Wispr Flow scheduled for Phase E4.",
+            statusLabel = "EXPERIMENTAL",
+            summary = "EXPERIMENTAL READY — Manual TTS WAV speaker playback is available in Reply Editor; microphone capture by Official Wispr Flow is unverified and hardware-dependent.",
         ),
         IntegrationPlaceholderInfo(
-            name = "Official Wispr Flow Automation",
+            name = "Official Wispr Flow Automation / Callback SDK",
             targetPhase = "Phase E4 / F",
-            summary = "NOT IMPLEMENTED — Manual Wispr Flow Bubble dictation is supported in Reply Editor; automated Wispr triggers are not implemented.",
+            statusLabel = "NOT IMPLEMENTED",
+            summary = "NOT IMPLEMENTED — No public Wispr Android SDK, Bubble trigger API, or external text-insertion callback exists; manual Wispr Flow Bubble dictation remains required.",
         ),
     )
 }

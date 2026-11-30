@@ -5,29 +5,47 @@ import androidx.compose.ui.graphics.Color
 import androidx.wear.compose.material.Colors
 import androidx.wear.compose.material.MaterialTheme
 
-val WearBackground = Color(0xFF000000)
-val WearSurface = Color(0xFF141B26)
-val WearSurfaceBorder = Color(0xFF283448)
-val WearAccentCyan = Color(0xFF38BDF8)
-val WearAccentEmerald = Color(0xFF10B981)
-val WearAccentAmber = Color(0xFFF59E0B)
-val WearAccentRose = Color(0xFFF43F5E)
-val WearTextPrimary = Color(0xFFF8FAFC)
-val WearTextSecondary = Color(0xFF94A3B8)
+/**
+ * Wear OS palette derived directly from FlowBridge Violet, Charcoal, Soft Beige, and Muted Gold
+ * adapted for small high-contrast watch OLED legibility.
+ */
+object FlowBridgeWearPalette {
+    val Violet = Color(0xFF7560A8)
+    val VioletSoft = Color(0xFFA795D1)
+    val MutedGold = Color(0xFFD5AD62)
+    val WarmBeige = Color(0xFFE8E0D3)
+    val WarmGrey = Color(0xFFF1EFEA)
+    val CharcoalBg = Color(0xFF17141C)
+    val CharcoalSurface = Color(0xFF26212E)
+    val CharcoalBorder = Color(0xFF3E364A)
+    val MutedBeige = Color(0xFFC5BCAE)
+    val SageSuccess = Color(0xFF7CC0A3)
+    val RoseError = Color(0xFFDE7A84)
+}
+
+val WearBackground = FlowBridgeWearPalette.CharcoalBg
+val WearSurface = FlowBridgeWearPalette.CharcoalSurface
+val WearSurfaceBorder = FlowBridgeWearPalette.CharcoalBorder
+val WearAccentCyan = FlowBridgeWearPalette.Violet
+val WearAccentEmerald = FlowBridgeWearPalette.SageSuccess
+val WearAccentAmber = FlowBridgeWearPalette.MutedGold
+val WearAccentRose = FlowBridgeWearPalette.RoseError
+val WearTextPrimary = FlowBridgeWearPalette.WarmGrey
+val WearTextSecondary = FlowBridgeWearPalette.MutedBeige
 
 private val FlowBridgeWearColors = Colors(
-    primary = WearAccentCyan,
-    primaryVariant = Color(0xFF0284C7),
-    secondary = WearAccentEmerald,
-    secondaryVariant = Color(0xFF059669),
-    background = WearBackground,
-    surface = WearSurface,
-    error = WearAccentRose,
-    onPrimary = Color(0xFF04131D),
-    onSecondary = Color(0xFF032116),
-    onBackground = WearTextPrimary,
-    onSurface = WearTextPrimary,
-    onSurfaceVariant = WearTextSecondary,
+    primary = FlowBridgeWearPalette.Violet,
+    primaryVariant = FlowBridgeWearPalette.VioletSoft,
+    secondary = FlowBridgeWearPalette.MutedGold,
+    secondaryVariant = FlowBridgeWearPalette.WarmBeige,
+    background = FlowBridgeWearPalette.CharcoalBg,
+    surface = FlowBridgeWearPalette.CharcoalSurface,
+    error = FlowBridgeWearPalette.RoseError,
+    onPrimary = Color.White,
+    onSecondary = FlowBridgeWearPalette.CharcoalBg,
+    onBackground = FlowBridgeWearPalette.WarmGrey,
+    onSurface = FlowBridgeWearPalette.WarmGrey,
+    onSurfaceVariant = FlowBridgeWearPalette.MutedBeige,
     onError = Color.White,
 )
 

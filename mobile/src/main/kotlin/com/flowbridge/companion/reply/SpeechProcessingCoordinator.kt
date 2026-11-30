@@ -3,11 +3,15 @@ package com.flowbridge.companion.reply
 import com.flowbridge.companion.audio.AudioStorageManager
 import com.flowbridge.companion.audio.TtsBridgeAudioRecord
 import com.flowbridge.companion.audio.TtsBridgeStorage
+import com.flowbridge.companion.audio.TtsPlaybackBridge
 import com.flowbridge.companion.data.repository.NotificationRepository
 import com.flowbridge.companion.network.SpeechBackendCallResult
 import com.flowbridge.companion.network.SpeechBackendConfig
 import com.flowbridge.companion.network.SpeechBackendConfigStore
 import com.flowbridge.companion.network.SpeechBackendGateway
+import com.flowbridge.shared.audio.WavAudioSpec
+import com.flowbridge.shared.session.ReplySessionEvent
+import com.flowbridge.shared.session.ReplySessionStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -58,6 +62,7 @@ class SpeechProcessingCoordinator(
     private val ttsBridgeStorage: TtsBridgeStorage,
     private val configStore: SpeechBackendConfigStore,
     private val backendGateway: SpeechBackendGateway,
+    private val ttsPlaybackBridge: TtsPlaybackBridge? = null,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val clock: () -> Long = { System.currentTimeMillis() },
 ) {
@@ -67,6 +72,13 @@ class SpeechProcessingCoordinator(
 
     private val inFlightJobs = ConcurrentHashMap<String, Job>()
     private val completedOrActiveKeys = ConcurrentHashMap.newKeySet<String>()
+    private val activelyReadingSessions = ConcurrentHashMap.newKeySet<String>()
+
+    init {
+        audioStorageManager.registerActiveReadGuard { sessionId ->
+            activelyReadingSessions.contains(sessionId)
+        }
+    }
 
     fun onWatchAudioStored(replySessionId: String) {
         updateSessionState(
@@ -111,10 +123,7 @@ class SpeechProcessingCoordinator(
     }
 
     fun retrySessionAudioAsync(replySessionId: String): Job? {
-        val currentStage = _sessionStates.value[replySessionId]?.stage
-        if (currentStage == SpeechBridgeStage.CONNECTING ||
-            currentStage == SpeechBridgeStage.PROCESSING_SPEECH
-        ) {
+        if (!canRetrySession(replySessionId)) {
             return null
         }
         completedOrActiveKeys.remove(replySessionId)
@@ -122,14 +131,28 @@ class SpeechProcessingCoordinator(
     }
 
     suspend fun retrySessionAudio(replySessionId: String): SessionSpeechProcessingState {
-        val currentStage = _sessionStates.value[replySessionId]?.stage
-        if (currentStage == SpeechBridgeStage.CONNECTING ||
-            currentStage == SpeechBridgeStage.PROCESSING_SPEECH
-        ) {
-            return _sessionStates.value[replySessionId]!!
+        if (!canRetrySession(replySessionId)) {
+            return _sessionStates.value[replySessionId] ?: SessionSpeechProcessingState(
+                replySessionId = replySessionId,
+                stage = SpeechBridgeStage.FAILED,
+                errorMessage = "Speech backend retry is only allowed after a recoverable failure with cached audio.",
+                updatedAtMillis = clock(),
+            )
         }
         completedOrActiveKeys.remove(replySessionId)
         return processSessionAudio(replySessionId)
+    }
+
+    fun canRetrySession(replySessionId: String): Boolean {
+        val currentStage = _sessionStates.value[replySessionId]?.stage
+        if (currentStage != SpeechBridgeStage.SERVICE_UNAVAILABLE &&
+            currentStage != SpeechBridgeStage.FAILED
+        ) {
+            return false
+        }
+        val session = repository.getReplySession(replySessionId) ?: return false
+        if (session.status.isTerminal) return false
+        return audioStorageManager.getStoredAudio(replySessionId) != null
     }
 
     private suspend fun executeSessionProcessing(replySessionId: String): SessionSpeechProcessingState {
@@ -150,15 +173,20 @@ class SpeechProcessingCoordinator(
             )
 
         val audioFile = File(storedAudio.filePath)
-        val wavBytes = runCatching {
-            if (!audioFile.exists()) throw IllegalStateException("Cached WAV file missing on disk.")
-            audioFile.readBytes()
-        }.getOrElse { ex ->
-            return publishFailure(
-                replySessionId = replySessionId,
-                stage = SpeechBridgeStage.FAILED,
-                message = ex.message ?: "Unable to read cached watch WAV file.",
-            )
+        activelyReadingSessions.add(replySessionId)
+        val wavBytes = try {
+            runCatching {
+                if (!audioFile.exists()) throw IllegalStateException("Cached WAV file missing on disk.")
+                audioFile.readBytes()
+            }.getOrElse { ex ->
+                return publishFailure(
+                    replySessionId = replySessionId,
+                    stage = SpeechBridgeStage.FAILED,
+                    message = ex.message ?: "Unable to read cached watch WAV file.",
+                )
+            }
+        } finally {
+            activelyReadingSessions.remove(replySessionId)
         }
 
         val config: SpeechBackendConfig = configStore.config.value
@@ -269,13 +297,23 @@ class SpeechProcessingCoordinator(
             )
         }
 
+        val sessionSnapshot = repository.getReplySession(replySessionId)
+        if (sessionSnapshot?.status == ReplySessionStatus.TRANSFERRING) {
+            repository.transitionReplySession(
+                replySessionId = replySessionId,
+                event = ReplySessionEvent.BeginAiBridging(timestampMillis = clock()),
+            )
+        }
+
+        ttsPlaybackBridge?.prepareSession(replySessionId)
+
         val readyState = SessionSpeechProcessingState(
             replySessionId = replySessionId,
             stage = SpeechBridgeStage.PREPARING_AUDIO_BRIDGE,
             intermediateTranscript = transcript,
             isIntermediateVerbatim = response.transcription.isIntermediateVerbatim,
             ttsAudioRecord = storedTts,
-            statusDetail = "TTS bridge WAV cached locally (${storedTts.durationMillis} ms). Playback bridge is Phase E4.",
+            statusDetail = "TTS bridge WAV cached locally (${storedTts.durationMillis} ms). Manual playback ready below.",
             updatedAtMillis = clock(),
         )
         updateSessionState(readyState)
@@ -290,6 +328,7 @@ class SpeechProcessingCoordinator(
     fun cleanupCompletedSession(replySessionId: String) {
         inFlightJobs.remove(replySessionId)?.cancel()
         completedOrActiveKeys.remove(replySessionId)
+        ttsPlaybackBridge?.cancelAndReleaseSession(replySessionId)
         audioStorageManager.deleteAudioForSession(replySessionId)
         ttsBridgeStorage.deleteTtsAudioForSession(replySessionId)
         _sessionStates.update { it - replySessionId }
@@ -297,6 +336,7 @@ class SpeechProcessingCoordinator(
 
     private fun handleCancelledCleanup(replySessionId: String) {
         completedOrActiveKeys.remove(replySessionId)
+        ttsPlaybackBridge?.cancelAndReleaseSession(replySessionId)
         audioStorageManager.deleteAudioForSession(replySessionId)
         ttsBridgeStorage.deleteTtsAudioForSession(replySessionId)
         updateSessionState(
@@ -316,6 +356,7 @@ class SpeechProcessingCoordinator(
         transcript: String? = null,
         isVerbatim: Boolean = false,
     ): SessionSpeechProcessingState {
+        ttsPlaybackBridge?.cancelAndReleaseSession(replySessionId)
         ttsBridgeStorage.deleteTtsAudioForSession(replySessionId)
         val failed = SessionSpeechProcessingState(
             replySessionId = replySessionId,

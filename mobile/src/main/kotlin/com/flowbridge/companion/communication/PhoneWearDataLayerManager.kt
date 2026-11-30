@@ -6,6 +6,7 @@ import android.util.Log
 import com.flowbridge.companion.data.repository.NotificationRepository
 import com.flowbridge.shared.audio.WavAudioSpec
 import com.flowbridge.shared.protocol.MessageListPayload
+import com.flowbridge.shared.protocol.ProcessingStatusPayload
 import com.flowbridge.shared.protocol.SharedNotificationSummary
 import com.flowbridge.shared.protocol.WearCommand
 import com.flowbridge.shared.protocol.WearDataPaths
@@ -77,6 +78,7 @@ class PhoneWearDataLayerManager(
                 )
                 emptyList()
             } else {
+                val wasDisconnected = !_watchConnectionState.value.isConnected
                 _watchConnectionState.value = _watchConnectionState.value.copy(
                     isConnected = nodes.isNotEmpty(),
                     connectedNodeCount = nodes.size,
@@ -84,6 +86,9 @@ class PhoneWearDataLayerManager(
                     localApplicationId = appContext.packageName,
                     lastError = null,
                 )
+                if (wasDisconnected && nodes.isNotEmpty()) {
+                    syncNotificationsAsync()
+                }
                 nodes
             }
         } catch (ex: Exception) {
@@ -193,6 +198,26 @@ class PhoneWearDataLayerManager(
         }
     }
 
+    suspend fun broadcastProcessingStatus(
+        payload: ProcessingStatusPayload,
+        targetNodeId: String? = null,
+    ) {
+        if (!isPlayServicesAvailable()) return
+        val recipientIds = if (targetNodeId != null) {
+            listOf(targetNodeId)
+        } else {
+            refreshConnectionState().map { it.id }
+        }
+        recipientIds.forEach { nodeId ->
+            sendCommand(
+                nodeId = nodeId,
+                command = WearCommand.PROCESSING_STATUS,
+                serializer = ProcessingStatusPayload.serializer(),
+                payload = payload,
+            )
+        }
+    }
+
     suspend fun readAndDeleteAudioAsset(assetDataPath: String): Result<ByteArray> {
         if (!isPlayServicesAvailable()) {
             return Result.failure(IllegalStateException("Google Play Services unavailable"))
@@ -219,13 +244,13 @@ class PhoneWearDataLayerManager(
                         }
                     }
                 }
-                if (readFailure != null) {
+                readFailure?.let { failure ->
                     runCatching { dataClient.deleteDataItems(uri).await() }
-                    return Result.failure(readFailure!!)
+                    return Result.failure(failure)
                 }
-                if (assetBytes != null) {
+                assetBytes?.let { bytes ->
                     runCatching { dataClient.deleteDataItems(uri).await() }
-                    return Result.success(assetBytes!!)
+                    return Result.success(bytes)
                 }
             }
             if (attempt < AUDIO_DATAITEM_POLL_ATTEMPTS - 1) {

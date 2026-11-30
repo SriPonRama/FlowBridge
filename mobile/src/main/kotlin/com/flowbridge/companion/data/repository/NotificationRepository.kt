@@ -1,16 +1,27 @@
 package com.flowbridge.companion.data.repository
 
 import android.content.Context
+import com.flowbridge.companion.audio.AndroidTtsPlaybackBridge
 import com.flowbridge.companion.audio.AudioStorageManager
 import com.flowbridge.companion.audio.PrivateCacheAudioStorageManager
 import com.flowbridge.companion.audio.PrivateCacheTtsBridgeStorage
 import com.flowbridge.companion.audio.TtsBridgeStorage
+import com.flowbridge.companion.audio.TtsPlaybackBridge
+import com.flowbridge.companion.auth.AndroidKeystoreAuthSessionStore
+import com.flowbridge.companion.auth.AuthGateway
+import com.flowbridge.companion.auth.AuthRepository
+import com.flowbridge.companion.auth.AuthSessionStore
+import com.flowbridge.companion.auth.RetrofitAuthGateway
+import com.flowbridge.companion.wispr.WisprAcousticBridge
 import com.flowbridge.companion.communication.PhoneWearDataLayerManager
 import com.flowbridge.companion.data.models.NotificationActionRecord
 import com.flowbridge.companion.data.models.WhatsAppNotificationRecord
 import com.flowbridge.companion.network.RetrofitSpeechBackendGateway
 import com.flowbridge.companion.network.SpeechBackendConfigStore
 import com.flowbridge.companion.network.SpeechBackendGateway
+import com.flowbridge.companion.orchestration.DraftRecoveryStore
+import com.flowbridge.companion.orchestration.FlowBridgeSessionOrchestrator
+import com.flowbridge.companion.orchestration.SharedPreferencesDraftRecoveryStore
 import com.flowbridge.companion.reply.AndroidRemoteInputSender
 import com.flowbridge.companion.reply.PhoneAudioTransferCoordinator
 import com.flowbridge.companion.reply.ReplyEditorCoordinator
@@ -260,6 +271,27 @@ object FlowBridgeServiceLocator {
     @Volatile
     private var speechProcessingCoordinator: SpeechProcessingCoordinator? = null
 
+    @Volatile
+    private var ttsPlaybackBridge: TtsPlaybackBridge? = null
+
+    @Volatile
+    private var wisprAcousticBridge: WisprAcousticBridge? = null
+
+    @Volatile
+    private var draftRecoveryStore: DraftRecoveryStore? = null
+
+    @Volatile
+    private var sessionOrchestrator: FlowBridgeSessionOrchestrator? = null
+
+    @Volatile
+    private var authSessionStore: AuthSessionStore? = null
+
+    @Volatile
+    private var authGateway: AuthGateway? = null
+
+    @Volatile
+    private var authRepository: AuthRepository? = null
+
     fun getWearDataLayerManager(context: Context): PhoneWearDataLayerManager =
         wearDataLayerManager ?: synchronized(this) {
             wearDataLayerManager ?: PhoneWearDataLayerManager(
@@ -297,7 +329,16 @@ object FlowBridgeServiceLocator {
                 repository = notificationRepository,
                 whatsAppReplyCoordinator = getReplyCoordinator(context),
                 audioStorageManager = getAudioStorageManager(context),
+                ttsBridgeStorage = getTtsBridgeStorage(context),
+                ttsPlaybackBridge = getTtsPlaybackBridge(context),
             ).also { replyEditorCoordinator = it }
+        }
+
+    fun getDraftRecoveryStore(context: Context): DraftRecoveryStore =
+        draftRecoveryStore ?: synchronized(this) {
+            draftRecoveryStore ?: SharedPreferencesDraftRecoveryStore(
+                context = context.applicationContext,
+            ).also { draftRecoveryStore = it }
         }
 
     fun getReplyEditorStore(context: Context): ReplyEditorSessionStore =
@@ -305,7 +346,28 @@ object FlowBridgeServiceLocator {
             replyEditorStore ?: ReplyEditorSessionStore(
                 repository = notificationRepository,
                 editorCoordinator = getReplyEditorCoordinator(context),
+                wisprAcousticBridge = getWisprAcousticBridge(context),
+                draftRecoveryStore = getDraftRecoveryStore(context),
             ).also { replyEditorStore = it }
+        }
+
+    fun getSessionOrchestrator(context: Context): FlowBridgeSessionOrchestrator =
+        sessionOrchestrator ?: synchronized(this) {
+            val appCtx = context.applicationContext
+            sessionOrchestrator ?: FlowBridgeSessionOrchestrator(
+                repository = notificationRepository,
+                audioStorageManager = getAudioStorageManager(appCtx),
+                ttsBridgeStorage = getTtsBridgeStorage(appCtx),
+                audioTransferCoordinator = getAudioTransferCoordinator(appCtx),
+                speechProcessingCoordinator = getSpeechProcessingCoordinator(appCtx),
+                ttsPlaybackBridge = getTtsPlaybackBridge(appCtx),
+                wisprAcousticBridge = getWisprAcousticBridge(appCtx),
+                replyEditorCoordinator = getReplyEditorCoordinator(appCtx),
+                draftRecoveryStore = getDraftRecoveryStore(appCtx),
+                watchStatusNotifier = { statusPayload ->
+                    getWearDataLayerManager(appCtx).broadcastProcessingStatus(statusPayload)
+                },
+            ).also { sessionOrchestrator = it }
         }
 
     fun getTtsBridgeStorage(context: Context): TtsBridgeStorage =
@@ -315,6 +377,24 @@ object FlowBridgeServiceLocator {
             ).also { ttsBridgeStorage = it }
         }
 
+    fun getTtsPlaybackBridge(context: Context): TtsPlaybackBridge =
+        ttsPlaybackBridge ?: synchronized(this) {
+            ttsPlaybackBridge ?: AndroidTtsPlaybackBridge(
+                context = context.applicationContext,
+                ttsBridgeStorage = getTtsBridgeStorage(context),
+                sessionProvider = { sessionId -> notificationRepository.getReplySession(sessionId) },
+            ).also { ttsPlaybackBridge = it }
+        }
+
+    fun getWisprAcousticBridge(context: Context): WisprAcousticBridge =
+        wisprAcousticBridge ?: synchronized(this) {
+            wisprAcousticBridge ?: WisprAcousticBridge(
+                ttsBridgeStorage = getTtsBridgeStorage(context),
+                playbackBridge = getTtsPlaybackBridge(context),
+                sessionProvider = { sessionId -> notificationRepository.getReplySession(sessionId) },
+            ).also { wisprAcousticBridge = it }
+        }
+
     fun getSpeechBackendConfigStore(context: Context): SpeechBackendConfigStore =
         backendConfigStore ?: synchronized(this) {
             backendConfigStore ?: SpeechBackendConfigStore.create(
@@ -322,9 +402,52 @@ object FlowBridgeServiceLocator {
             ).also { backendConfigStore = it }
         }
 
-    fun getSpeechBackendGateway(): SpeechBackendGateway =
+    fun getAuthSessionStore(context: Context): AuthSessionStore =
+        authSessionStore ?: synchronized(this) {
+            authSessionStore ?: AndroidKeystoreAuthSessionStore(
+                context = context.applicationContext,
+            ).also { authSessionStore = it }
+        }
+
+    fun getAuthGateway(): AuthGateway =
+        authGateway ?: synchronized(this) {
+            authGateway ?: RetrofitAuthGateway().also { authGateway = it }
+        }
+
+    fun getAuthRepository(context: Context): AuthRepository =
+        authRepository ?: synchronized(this) {
+            val appCtx = context.applicationContext
+            authRepository ?: AuthRepository(
+                sessionStore = getAuthSessionStore(appCtx),
+                authGateway = getAuthGateway(),
+                configStore = getSpeechBackendConfigStore(appCtx),
+                onAccountSwitched = { _, _ ->
+                    // Isolate cached audio, TTS clips, and pending drafts when switching user accounts.
+                    runCatching { getTtsPlaybackBridge(appCtx).releaseAll() }
+                    runCatching { getAudioStorageManager(appCtx).clearAllAudio() }
+                    runCatching { getTtsBridgeStorage(appCtx).clearAll() }
+                    runCatching { getDraftRecoveryStore(appCtx).clearAll() }
+                },
+            ).also { authRepository = it }
+        }
+
+    fun getSpeechBackendGateway(context: Context): SpeechBackendGateway =
         backendGateway ?: synchronized(this) {
-            backendGateway ?: RetrofitSpeechBackendGateway().also { backendGateway = it }
+            val authRepo = getAuthRepository(context.applicationContext)
+            backendGateway ?: RetrofitSpeechBackendGateway(
+                accessTokenProvider = { forceRefresh ->
+                    authRepo.getValidAccessTokenOrRefresh(forceRefresh = forceRefresh)
+                },
+                onUnauthorizedSession = {
+                    authRepo.onUnauthorizedSessionInvalidated()
+                },
+                failedTokenAwareProvider = { forceRefresh, failedAccessToken ->
+                    authRepo.getValidAccessTokenOrRefresh(
+                        forceRefresh = forceRefresh,
+                        failedAccessToken = failedAccessToken,
+                    )
+                },
+            ).also { backendGateway = it }
         }
 
     fun getSpeechProcessingCoordinator(context: Context): SpeechProcessingCoordinator =
@@ -334,7 +457,8 @@ object FlowBridgeServiceLocator {
                 audioStorageManager = getAudioStorageManager(context),
                 ttsBridgeStorage = getTtsBridgeStorage(context),
                 configStore = getSpeechBackendConfigStore(context),
-                backendGateway = getSpeechBackendGateway(),
+                backendGateway = getSpeechBackendGateway(context),
+                ttsPlaybackBridge = getTtsPlaybackBridge(context),
             ).also { speechProcessingCoordinator = it }
         }
 }

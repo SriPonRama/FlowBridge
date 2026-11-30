@@ -23,9 +23,39 @@ from app.services.speech_to_text import (
 from app.services.text_to_speech import TextToSpeechProvider
 from app.utils.audio import build_wav_header
 
+TEST_AUTH_SECRET = "unit-test-only-signing-secret-minimum-32-chars-ok"
+
 
 def make_valid_wav(pcm_byte_count: int = 16_000) -> bytes:
     return build_wav_header(pcm_byte_count) + (b"\x01\x00" * (pcm_byte_count // 2))
+
+
+def create_authenticated_client(
+    tmp_path: Path,
+    **setting_overrides,
+) -> tuple[TestClient, dict[str, str], object]:
+    db_path = tmp_path / "speech_test.db"
+    settings = Settings(
+        _env_file=None,
+        database_url=f"sqlite:///{db_path.as_posix()}",
+        auth_token_secret=TEST_AUTH_SECRET,
+        **setting_overrides,
+    )
+    app = create_app(settings)
+    client = TestClient(app)
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "display_name": "Speech Tester",
+            "email": "tester@example.com",
+            "password": "StrongPassword123!",
+            "confirm_password": "StrongPassword123!",
+        },
+    )
+    assert reg.status_code == 201
+    access_token = reg.json()["access_token"]
+    headers = {"Authorization": f"Bearer {access_token}"}
+    return client, headers, app
 
 
 class StubSpeechToTextProvider(SpeechToTextProvider):
@@ -92,17 +122,17 @@ class StubTextToSpeechProvider(TextToSpeechProvider):
         )
 
 
-def test_process_valid_wav_returns_schema_and_cleans_temp_file():
+def test_process_valid_wav_returns_schema_and_cleans_temp_file(tmp_path):
     stt = StubSpeechToTextProvider()
     tts = StubTextToSpeechProvider()
-    app = create_app(Settings(_env_file=None))
+    client, headers, app = create_authenticated_client(tmp_path)
     app.dependency_overrides[get_stt_provider] = lambda: stt
     app.dependency_overrides[get_tts_provider] = lambda: tts
-    client = TestClient(app)
 
     wav = make_valid_wav(16_000)
     response = client.post(
         "/api/v1/speech/process",
+        headers=headers,
         data={"reply_session_id": "sess-abc-123"},
         files={"audio_file": ("reply.wav", wav, "audio/wav")},
     )
@@ -117,17 +147,16 @@ def test_process_valid_wav_returns_schema_and_cleans_temp_file():
     assert parsed.tts_audio.byte_size > 44
     assert parsed.next_stage == "WISPR_FLOW_PHASE_E"
 
-    # Temporary file must be deleted immediately after request completes.
     assert len(stt.observed_temp_paths) == 1
     assert not stt.observed_temp_paths[0].exists()
 
 
-def test_rejects_missing_or_blank_session_id():
-    app = create_app(Settings(_env_file=None))
-    client = TestClient(app)
+def test_rejects_missing_or_blank_session_id(tmp_path):
+    client, headers, _ = create_authenticated_client(tmp_path)
 
     response = client.post(
         "/api/v1/speech/process",
+        headers=headers,
         data={"reply_session_id": "   "},
         files={"audio_file": ("reply.wav", make_valid_wav(), "audio/wav")},
     )
@@ -137,13 +166,12 @@ def test_rejects_missing_or_blank_session_id():
     assert err.error_code == "MISSING_SESSION_ID"
 
 
-def test_rejects_invalid_and_oversized_wav_uploads():
-    settings = Settings(_env_file=None, max_audio_file_size=20_000)
-    app = create_app(settings)
-    client = TestClient(app)
+def test_rejects_invalid_and_oversized_wav_uploads(tmp_path):
+    client, headers, _ = create_authenticated_client(tmp_path, max_audio_file_size=20_000)
 
     bad_resp = client.post(
         "/api/v1/speech/process",
+        headers=headers,
         data={"reply_session_id": "sess-bad"},
         files={"audio_file": ("reply.wav", b"not-wav", "audio/wav")},
     )
@@ -152,6 +180,7 @@ def test_rejects_invalid_and_oversized_wav_uploads():
 
     big_resp = client.post(
         "/api/v1/speech/process",
+        headers=headers,
         data={"reply_session_id": "sess-big"},
         files={"audio_file": ("reply.wav", make_valid_wav(32_000), "audio/wav")},
     )
@@ -159,13 +188,12 @@ def test_rejects_invalid_and_oversized_wav_uploads():
     assert ErrorResponse.model_validate(big_resp.json()).error_code == "AUDIO_TOO_LARGE"
 
 
-def test_missing_google_credentials_returns_503_without_fake_output():
-    settings = Settings(_env_file=None, google_application_credentials=None)
-    app = create_app(settings)
-    client = TestClient(app)
+def test_missing_google_credentials_returns_503_without_fake_output(tmp_path):
+    client, headers, _ = create_authenticated_client(tmp_path, google_application_credentials=None)
 
     response = client.post(
         "/api/v1/speech/process",
+        headers=headers,
         data={"reply_session_id": "sess-nocreds"},
         files={"audio_file": ("reply.wav", make_valid_wav(), "audio/wav")},
     )
@@ -176,15 +204,15 @@ def test_missing_google_credentials_returns_503_without_fake_output():
     assert err.reply_session_id == "sess-nocreds"
 
 
-def test_provider_errors_timeouts_empty_transcript_and_temp_cleanup():
+def test_provider_errors_timeouts_empty_transcript_and_temp_cleanup(tmp_path):
     stt_timeout = StubSpeechToTextProvider(error=ProviderTimeoutError("Timed out"))
-    app = create_app(Settings(_env_file=None))
+    client, headers, app = create_authenticated_client(tmp_path)
     app.dependency_overrides[get_stt_provider] = lambda: stt_timeout
     app.dependency_overrides[get_tts_provider] = lambda: StubTextToSpeechProvider()
-    client = TestClient(app)
 
     timeout_resp = client.post(
         "/api/v1/speech/process",
+        headers=headers,
         data={"reply_session_id": "sess-timeout"},
         files={"audio_file": ("reply.wav", make_valid_wav(), "audio/wav")},
     )
@@ -196,6 +224,7 @@ def test_provider_errors_timeouts_empty_transcript_and_temp_cleanup():
     app.dependency_overrides[get_stt_provider] = lambda: stt_empty
     empty_resp = client.post(
         "/api/v1/speech/process",
+        headers=headers,
         data={"reply_session_id": "sess-empty"},
         files={"audio_file": ("reply.wav", make_valid_wav(), "audio/wav")},
     )
@@ -209,6 +238,7 @@ def test_provider_errors_timeouts_empty_transcript_and_temp_cleanup():
     )
     tts_err_resp = client.post(
         "/api/v1/speech/process",
+        headers=headers,
         data={"reply_session_id": "sess-tts-down"},
         files={"audio_file": ("reply.wav", make_valid_wav(), "audio/wav")},
     )

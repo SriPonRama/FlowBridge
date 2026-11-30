@@ -4,6 +4,7 @@ import android.content.Context
 import com.flowbridge.companion.network.BackendTtsAudioMetadata
 import com.flowbridge.shared.audio.WavAudioSpec
 import com.flowbridge.shared.audio.WavHeaderCodec
+import kotlinx.coroutines.flow.StateFlow
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Base64
@@ -19,9 +20,33 @@ data class TtsBridgeAudioRecord(
 )
 
 /**
+ * Runtime playback states exposed for validated TTS bridge audio.
+ */
+enum class TtsPlaybackState(val label: String) {
+    READY("Ready"),
+    PLAYING("Playing"),
+    PAUSED("Paused"),
+    COMPLETED("Completed"),
+    FAILED("Failed"),
+}
+
+data class TtsPlaybackSnapshot(
+    val replySessionId: String,
+    val state: TtsPlaybackState,
+    val filePath: String? = null,
+    val durationMillis: Long = 0L,
+    val positionMillis: Long = 0L,
+    val statusDetail: String? = null,
+    val errorMessage: String? = null,
+    val updatedAtMillis: Long = 0L,
+)
+
+/**
  * Stores decoded TTS bridge WAV files strictly in app-private cache storage for Phase E4.
  */
 interface TtsBridgeStorage {
+    fun registerPlayingGuard(guard: (String) -> Boolean) {}
+
     fun decodeBase64AndStore(
         replySessionId: String,
         ttsAudio: BackendTtsAudioMetadata,
@@ -43,6 +68,13 @@ class PrivateCacheTtsBridgeStorage(
 
     private val records = mutableMapOf<String, TtsBridgeAudioRecord>()
 
+    @Volatile
+    private var playingGuard: (String) -> Boolean = { false }
+
+    override fun registerPlayingGuard(guard: (String) -> Boolean) {
+        playingGuard = guard
+    }
+
     @Synchronized
     override fun decodeBase64AndStore(
         replySessionId: String,
@@ -51,6 +83,11 @@ class PrivateCacheTtsBridgeStorage(
     ): Result<TtsBridgeAudioRecord> {
         if (replySessionId.isBlank()) {
             return Result.failure(IllegalArgumentException("replySessionId cannot be blank."))
+        }
+        if (playingGuard(replySessionId)) {
+            return Result.failure(
+                IllegalStateException("Cannot replace TTS audio while playback is active for this session."),
+            )
         }
         if (ttsAudio.audioBase64.isBlank()) {
             return Result.failure(IllegalArgumentException("Returned TTS audio_base64 payload is empty."))
@@ -140,6 +177,9 @@ class PrivateCacheTtsBridgeStorage(
 
     @Synchronized
     override fun deleteTtsAudioForSession(replySessionId: String): Boolean {
+        if (playingGuard(replySessionId)) {
+            return false
+        }
         records.remove(replySessionId)
         val file = sessionFile(replySessionId)
         return if (file.exists()) file.delete() else false
@@ -147,9 +187,17 @@ class PrivateCacheTtsBridgeStorage(
 
     @Synchronized
     override fun clearAll() {
-        records.clear()
+        val protectedFiles = records.keys
+            .filter { playingGuard(it) }
+            .map { sessionFile(it).absolutePath }
+            .toSet()
+        records.keys.removeAll { !playingGuard(it) }
         if (rootDir.exists()) {
-            rootDir.listFiles()?.forEach { runCatching { it.delete() } }
+            rootDir.listFiles()?.forEach { file ->
+                if (file.absolutePath !in protectedFiles) {
+                    runCatching { file.delete() }
+                }
+            }
         }
     }
 
@@ -159,22 +207,28 @@ class PrivateCacheTtsBridgeStorage(
     private fun safeName(replySessionId: String): String =
         replySessionId.replace(Regex("[^a-zA-Z0-9_-]"), "_")
 
-    private companion object {
+    companion object {
         const val TTS_CACHE_DIR = "flowbridge_tts"
         const val MIN_TTS_DURATION_MS = 50L
     }
 }
 
 /**
- * Isolated Phase E4 playback/routing interface.
- * NOT IMPLEMENTED in Phase E3; never auto-plays or claims delivery to Wispr Flow.
+ * Per-session TTS WAV playback interface implemented in Phase E4.
+ * Never auto-plays on editor open and never claims Wispr Flow capture.
  */
 interface TtsPlaybackBridge {
+    val playbackStates: StateFlow<Map<String, TtsPlaybackSnapshot>>
     val isImplemented: Boolean
-        get() = false
 
-    suspend fun preparePlayback(record: TtsBridgeAudioRecord): Result<Unit> =
-        Result.failure(NotImplementedError("TtsPlaybackBridge is NOT IMPLEMENTED until Phase E4."))
+    fun isSessionPlaying(replySessionId: String): Boolean
+    fun getSnapshot(replySessionId: String): TtsPlaybackSnapshot?
+    fun prepareSession(replySessionId: String): Result<TtsPlaybackSnapshot>
+    fun playSession(replySessionId: String): Result<TtsPlaybackSnapshot>
+    fun pauseSession(replySessionId: String): Result<TtsPlaybackSnapshot>
+    fun resumeSession(replySessionId: String): Result<TtsPlaybackSnapshot>
+    fun stopSession(replySessionId: String, detail: String = "Playback stopped."): Result<TtsPlaybackSnapshot>
+    fun handleAppBackgrounded()
+    fun cancelAndReleaseSession(replySessionId: String)
+    fun releaseAll()
 }
-
-object UnimplementedTtsPlaybackBridge : TtsPlaybackBridge

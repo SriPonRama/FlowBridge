@@ -1,6 +1,8 @@
 package com.flowbridge.companion.reply
 
 import com.flowbridge.companion.audio.AudioStorageManager
+import com.flowbridge.companion.audio.TtsBridgeStorage
+import com.flowbridge.companion.audio.TtsPlaybackBridge
 import com.flowbridge.companion.data.models.NotificationActionRecord
 import com.flowbridge.companion.data.models.WhatsAppNotificationRecord
 import com.flowbridge.companion.data.repository.NotificationRepository
@@ -34,6 +36,8 @@ class ReplyEditorCoordinator(
     private val audioStorageManager: AudioStorageManager,
     private val actionVerifier: (NotificationActionRecord) -> Boolean = { it.hasValidSystemHandles },
     private val clock: () -> Long = { System.currentTimeMillis() },
+    private val ttsBridgeStorage: TtsBridgeStorage? = null,
+    private val ttsPlaybackBridge: TtsPlaybackBridge? = null,
 ) {
 
     fun validateSessionForEditing(replySessionId: String): EditorSessionValidation {
@@ -135,7 +139,9 @@ class ReplyEditorCoordinator(
                     timestampMillis = now,
                 ),
             )
+            ttsPlaybackBridge?.cancelAndReleaseSession(replySessionId)
             audioStorageManager.deleteAudioForSession(replySessionId)
+            ttsBridgeStorage?.deleteTtsAudioForSession(replySessionId)
             return ReplyDeliveryResultPayload(
                 replySessionId = replySessionId,
                 notificationKey = notificationKey,
@@ -146,7 +152,9 @@ class ReplyEditorCoordinator(
         }
 
         if (currentSession.status == ReplySessionStatus.CREATED ||
-            currentSession.status == ReplySessionStatus.TRANSFERRING
+            currentSession.status == ReplySessionStatus.TRANSFERRING ||
+            currentSession.status == ReplySessionStatus.AI_BRIDGING ||
+            currentSession.status == ReplySessionStatus.WISPR_PROCESSING
         ) {
             val approvalTransition = repository.transitionReplySession(
                 replySessionId = replySessionId,
@@ -184,7 +192,11 @@ class ReplyEditorCoordinator(
             ),
         )
 
-        // Clean up only this session's temporary audio after terminal send attempt.
+        // Stop playback first, then clean up only this session's temporary audio after terminal send attempt.
+        if (deliveryResult.success) {
+            ttsPlaybackBridge?.cancelAndReleaseSession(replySessionId)
+            ttsBridgeStorage?.deleteTtsAudioForSession(replySessionId)
+        }
         audioStorageManager.deleteAudioForSession(replySessionId)
         return deliveryResult
     }
@@ -200,7 +212,9 @@ class ReplyEditorCoordinator(
                 cancelledAtMillis = clock(),
             ),
         )
+        ttsPlaybackBridge?.cancelAndReleaseSession(replySessionId)
         audioStorageManager.deleteAudioForSession(replySessionId)
+        ttsBridgeStorage?.deleteTtsAudioForSession(replySessionId)
         return result
     }
 }

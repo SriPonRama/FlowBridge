@@ -42,15 +42,9 @@ class FlowBridgeNotificationListenerService : NotificationListenerService() {
         if (sbn == null) return
         if (sbn.packageName != WhatsAppNotificationParser.WHATSAPP_PACKAGE_NAME) return
 
-        repository.removeNotification(sbn.key)
-        val audioStorage = FlowBridgeServiceLocator.getAudioStorageManager(applicationContext)
-        val speechCoordinator = FlowBridgeServiceLocator.getSpeechProcessingCoordinator(applicationContext)
-        repository.replySessions.value
-            .filter { it.notificationKey == sbn.key && it.status.isTerminal }
-            .forEach {
-                audioStorage.deleteAudioForSession(it.replySessionId)
-                speechCoordinator.cleanupCompletedSession(it.replySessionId)
-            }
+        FlowBridgeServiceLocator
+            .getSessionOrchestrator(applicationContext)
+            .handleNotificationRemovedAsync(sbn.key)
         FlowBridgeServiceLocator.getWearDataLayerManager(applicationContext).syncNotificationsAsync()
         Log.d(TAG, "Removed WhatsApp notification key=${sbn.key.hashCode()}")
     }

@@ -4,16 +4,23 @@ import android.app.Application
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.flowbridge.companion.data.models.WhatsAppNotificationRecord
 import com.flowbridge.companion.data.repository.FlowBridgeServiceLocator
 import com.flowbridge.companion.data.repository.NotificationRepository
+import com.flowbridge.companion.orchestration.DraftRecoveryStore
+import com.flowbridge.companion.orchestration.InMemoryDraftRecoveryStore
+import com.flowbridge.companion.orchestration.OrchestratedSessionSnapshot
+import com.flowbridge.companion.orchestration.WorkflowSessionStage
 import com.flowbridge.companion.reply.EditorSessionValidation
 import com.flowbridge.companion.reply.ReplyEditorCoordinator
 import com.flowbridge.companion.reply.SessionSpeechProcessingState
 import com.flowbridge.companion.reply.SpeechBridgeStage
+import com.flowbridge.companion.wispr.WisprAcousticBridge
+import com.flowbridge.companion.wispr.WisprAcousticBridgeState
 import com.flowbridge.shared.protocol.ReplyDeliveryResultPayload
 import com.flowbridge.shared.protocol.WearCommand
 import com.flowbridge.shared.session.ReplySession
@@ -47,6 +54,9 @@ data class ReplyEditorUiState(
     val notification: WhatsAppNotificationRecord? = null,
     val otherPendingSessions: List<ReplySession> = emptyList(),
     val speechProcessingState: SessionSpeechProcessingState? = null,
+    val wisprBridgeState: WisprAcousticBridgeState? = null,
+    val workflowStage: WorkflowSessionStage? = null,
+    val canRetrySpeechBackend: Boolean = false,
     val fieldValue: TextFieldValue = TextFieldValue(""),
     val previewText: String? = null,
     val isPreviewVisible: Boolean = false,
@@ -68,10 +78,14 @@ data class ReplyEditorUiState(
 class ReplyEditorSessionStore(
     private val repository: NotificationRepository,
     private val editorCoordinator: ReplyEditorCoordinator,
+    private val wisprAcousticBridge: WisprAcousticBridge? = null,
+    private val draftRecoveryStore: DraftRecoveryStore = InMemoryDraftRecoveryStore(),
 ) {
     private val draftsBySessionId = ConcurrentHashMap<String, TextFieldValue>()
     private val knownTransferredSessionIds = ConcurrentHashMap.newKeySet<String>()
     private var speechStatesBySession: Map<String, SessionSpeechProcessingState> = emptyMap()
+    private var wisprStatesBySession: Map<String, WisprAcousticBridgeState> = emptyMap()
+    private var orchestratedSnapshotsBySession: Map<String, OrchestratedSessionSnapshot> = emptyMap()
 
     var uiState by mutableStateOf(ReplyEditorUiState())
         private set
@@ -84,6 +98,16 @@ class ReplyEditorSessionStore(
         recomputeUiState()
     }
 
+    fun updateWisprBridgeStates(states: Map<String, WisprAcousticBridgeState>) {
+        wisprStatesBySession = states
+        recomputeUiState()
+    }
+
+    fun updateOrchestratedSnapshots(snapshots: Map<String, OrchestratedSessionSnapshot>) {
+        orchestratedSnapshotsBySession = snapshots
+        recomputeUiState()
+    }
+
     fun syncFromRepository(): String? {
         val sessions = repository.replySessions.value
         val pendingSessions = sessions.filter {
@@ -92,9 +116,10 @@ class ReplyEditorSessionStore(
                 it.status == ReplySessionStatus.AWAITING_APPROVAL
         }
 
-        // Detect newly transferred sessions from Phase C.
+        // Detect newly transferred (or backend-bridged) voice sessions from Phase C / D.
         val newlyTransferred = sessions.firstOrNull {
-            it.status == ReplySessionStatus.TRANSFERRING &&
+            (it.status == ReplySessionStatus.TRANSFERRING ||
+                it.status == ReplySessionStatus.AI_BRIDGING) &&
                 knownTransferredSessionIds.add(it.replySessionId)
         }
 
@@ -106,6 +131,7 @@ class ReplyEditorSessionStore(
             if (!hasActiveNonTerminalSelection) {
                 _selectedSessionId.value = newlyTransferred.replySessionId
                 autoOpenSessionId = newlyTransferred.replySessionId
+                wisprAcousticBridge?.onSelectedSessionChanged(newlyTransferred.replySessionId)
             }
         }
 
@@ -116,6 +142,7 @@ class ReplyEditorSessionStore(
     fun selectSession(replySessionId: String) {
         if (repository.getReplySession(replySessionId) == null) return
         _selectedSessionId.value = replySessionId
+        wisprAcousticBridge?.onSelectedSessionChanged(replySessionId)
         uiState = uiState.copy(
             isPreviewVisible = false,
             previewText = null,
@@ -130,6 +157,7 @@ class ReplyEditorSessionStore(
         val sessionId = _selectedSessionId.value ?: return
         val previous = draftsBySessionId[sessionId] ?: TextFieldValue("")
         draftsBySessionId[sessionId] = newValue
+        draftRecoveryStore.saveDraft(sessionId, newValue.text)
 
         val textChanged = newValue.text != previous.text
         uiState = uiState.copy(
@@ -145,6 +173,7 @@ class ReplyEditorSessionStore(
         val sessionId = _selectedSessionId.value ?: return
         val empty = TextFieldValue("")
         draftsBySessionId[sessionId] = empty
+        draftRecoveryStore.removeDraft(sessionId)
         uiState = uiState.copy(
             fieldValue = empty,
             isPreviewVisible = false,
@@ -198,6 +227,7 @@ class ReplyEditorSessionStore(
         if (result.replySessionId != _selectedSessionId.value) return
         if (result.success) {
             draftsBySessionId.remove(result.replySessionId)
+            draftRecoveryStore.removeDraft(result.replySessionId)
             uiState = uiState.copy(
                 isSending = false,
                 isPreviewVisible = false,
@@ -220,8 +250,10 @@ class ReplyEditorSessionStore(
     fun cancelActiveSession(): Result<ReplySession> {
         val session = uiState.activeSession
             ?: return Result.failure(IllegalStateException("No active reply session to cancel."))
+        wisprAcousticBridge?.cancelSessionBridge(session.replySessionId)
         val result = editorCoordinator.cancelFromEditor(session.replySessionId)
         draftsBySessionId.remove(session.replySessionId)
+        draftRecoveryStore.removeDraft(session.replySessionId)
         _selectedSessionId.value = null
         uiState = ReplyEditorUiState()
         recomputeUiState()
@@ -230,6 +262,7 @@ class ReplyEditorSessionStore(
 
     fun clearSelection() {
         _selectedSessionId.value = null
+        wisprAcousticBridge?.onSelectedSessionChanged(null)
         uiState = ReplyEditorUiState()
         recomputeUiState()
     }
@@ -250,7 +283,13 @@ class ReplyEditorSessionStore(
         val otherPending = allSessions.filter {
             it.replySessionId != session.replySessionId && !it.status.isTerminal
         }
-        val storedDraft = draftsBySessionId[session.replySessionId] ?: TextFieldValue("")
+        val storedDraft = draftsBySessionId[session.replySessionId]
+            ?: draftRecoveryStore.getDraft(session.replySessionId)?.let { recovered ->
+                TextFieldValue(recovered, TextRange(recovered.length)).also {
+                    draftsBySessionId[session.replySessionId] = it
+                }
+            }
+            ?: TextFieldValue("")
         val linkedNotification = repository.getNotification(session.notificationKey)
         val validation = editorCoordinator.validateSessionForEditing(session.replySessionId)
 
@@ -320,11 +359,25 @@ class ReplyEditorSessionStore(
                 null
             }
 
+        val wisprBridgeState = wisprStatesBySession[session.replySessionId]
+            ?: wisprAcousticBridge?.getStateForSession(session.replySessionId)
+        val orchestratedSnapshot = orchestratedSnapshotsBySession[session.replySessionId]
+        val orchestratedStage = orchestratedSnapshot?.workflowStage
+        val canRetryBackend = orchestratedSnapshot?.canRetrySpeechBackend ?: (
+            !session.status.isTerminal &&
+                validation is EditorSessionValidation.Valid &&
+                (speechState?.stage == SpeechBridgeStage.SERVICE_UNAVAILABLE ||
+                    speechState?.stage == SpeechBridgeStage.FAILED)
+            )
+
         uiState = uiState.copy(
             activeSession = session,
             notification = linkedNotification,
             otherPendingSessions = otherPending,
             speechProcessingState = speechState,
+            wisprBridgeState = wisprBridgeState,
+            workflowStage = orchestratedStage,
+            canRetrySpeechBackend = canRetryBackend,
             fieldValue = storedDraft,
             canApproveAndSend = canSend,
             status = derivedStatus,
@@ -338,8 +391,9 @@ class ReplyEditorViewModel(
 ) : AndroidViewModel(application) {
 
     private val repository = FlowBridgeServiceLocator.notificationRepository
-    private val editorCoordinator = FlowBridgeServiceLocator.getReplyEditorCoordinator(application)
     private val speechCoordinator = FlowBridgeServiceLocator.getSpeechProcessingCoordinator(application)
+    private val wisprAcousticBridge = FlowBridgeServiceLocator.getWisprAcousticBridge(application)
+    private val sessionOrchestrator = FlowBridgeServiceLocator.getSessionOrchestrator(application)
     private val wearDataLayerManager = FlowBridgeServiceLocator.getWearDataLayerManager(application)
     val store: ReplyEditorSessionStore = FlowBridgeServiceLocator.getReplyEditorStore(application)
 
@@ -363,6 +417,21 @@ class ReplyEditorViewModel(
         viewModelScope.launch {
             speechCoordinator.sessionStates.collectLatest { states ->
                 store.updateSpeechStates(states)
+                store.uiState.activeSession?.replySessionId?.let { activeId ->
+                    if (states[activeId]?.ttsAudioRecord != null) {
+                        wisprAcousticBridge.refreshSessionAvailability(activeId)
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            wisprAcousticBridge.bridgeStates.collectLatest { states ->
+                store.updateWisprBridgeStates(states)
+            }
+        }
+        viewModelScope.launch {
+            sessionOrchestrator.sessionSnapshots.collectLatest { snapshots ->
+                store.updateOrchestratedSnapshots(snapshots)
             }
         }
     }
@@ -397,30 +466,53 @@ class ReplyEditorViewModel(
 
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                editorCoordinator.approveAndSendFromEditor(
+                sessionOrchestrator.approveAndSendReply(
                     replySessionId = session.replySessionId,
                     notificationKey = session.notificationKey,
                     replyText = text,
                 )
             }
             store.applyDeliveryResult(result)
-            if (result.success) {
-                speechCoordinator.cleanupCompletedSession(session.replySessionId)
-            }
             notifyConnectedWatchNodes(result)
         }
     }
 
     fun retrySpeechBridge() {
         val sessionId = store.uiState.activeSession?.replySessionId ?: return
-        speechCoordinator.retrySessionAudioAsync(sessionId)
+        sessionOrchestrator.retryRecoverableSpeechAsync(sessionId)
+    }
+
+    fun playWisprBridgeAudio() {
+        val sessionId = store.uiState.activeSession?.replySessionId ?: return
+        wisprAcousticBridge.startManualPlayback(sessionId)
+    }
+
+    fun pauseWisprBridgeAudio() {
+        val sessionId = store.uiState.activeSession?.replySessionId ?: return
+        wisprAcousticBridge.pauseManualPlayback(sessionId)
+    }
+
+    fun resumeWisprBridgeAudio() {
+        val sessionId = store.uiState.activeSession?.replySessionId ?: return
+        wisprAcousticBridge.resumeManualPlayback(sessionId)
+    }
+
+    fun stopWisprBridgeAudio() {
+        val sessionId = store.uiState.activeSession?.replySessionId ?: return
+        wisprAcousticBridge.stopManualPlayback(sessionId)
+    }
+
+    fun onAppBackgrounded() {
+        wisprAcousticBridge.onAppBackgrounded()
     }
 
     fun cancelSession() {
         val sessionId = store.uiState.activeSession?.replySessionId
         store.cancelActiveSession()
         if (sessionId != null) {
-            speechCoordinator.cancelAndCleanup(sessionId)
+            viewModelScope.launch {
+                sessionOrchestrator.cancelReplySession(sessionId, "Cancelled in FlowBridge Reply Editor")
+            }
         }
     }
 
@@ -428,8 +520,14 @@ class ReplyEditorViewModel(
         val sessionId = store.uiState.activeSession?.replySessionId
         store.clearSelection()
         if (sessionId != null) {
+            wisprAcousticBridge.cancelSessionBridge(sessionId)
             speechCoordinator.cleanupCompletedSession(sessionId)
         }
+    }
+
+    override fun onCleared() {
+        wisprAcousticBridge.onAppBackgrounded()
+        super.onCleared()
     }
 
     private suspend fun notifyConnectedWatchNodes(result: ReplyDeliveryResultPayload) {

@@ -3,6 +3,7 @@ package com.flowbridge.companion.reply
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import com.flowbridge.companion.audio.AudioStorageManager
+import com.flowbridge.companion.audio.PrivateCacheAudioStorageManager
 import com.flowbridge.companion.audio.PrivateCacheTtsBridgeStorage
 import com.flowbridge.companion.audio.StoredAudioRecord
 import com.flowbridge.companion.data.models.NotificationActionRecord
@@ -208,6 +209,32 @@ class TtsBridgeStorageAndSpeechCoordinatorTest {
             ttsStorage.decodeBase64AndStore("s3", validMeta.copy(audioBase64 = badWavB64, byteSize = 120)).isFailure,
         )
         assertNull(ttsStorage.getTtsAudio("s3"))
+
+        // Watch PrivateCacheAudioStorageManager protects files during active read guard.
+        val watchCache = PrivateCacheAudioStorageManager(tempFolder.newFolder("watch-guard"))
+        val watchWav = WavHeaderCodec.buildHeader(16_000L) + ByteArray(16_000)
+        val storedWatch = watchCache.storeValidatedAudio(
+            payload = AudioReadyPayload(
+                replySessionId = "s-guard",
+                assetDataPath = WearDataPaths.audioPathForSession("s-guard"),
+                notificationKey = "k-guard",
+                senderName = "Test",
+                durationMillis = 500L,
+                byteSize = watchWav.size.toLong(),
+                mimeType = WavAudioSpec.MIME_TYPE,
+            ),
+            wavBytes = watchWav,
+        ).getOrThrow()
+        assertTrue(File(storedWatch.filePath).exists())
+
+        var guarded = true
+        watchCache.registerActiveReadGuard { id -> guarded && id == "s-guard" }
+        assertTrue(!watchCache.deleteAudioForSession("s-guard"))
+        assertNotNull(watchCache.getStoredAudio("s-guard"))
+
+        guarded = false
+        assertTrue(watchCache.deleteAudioForSession("s-guard"))
+        assertNull(watchCache.getStoredAudio("s-guard"))
     }
 
     @Test

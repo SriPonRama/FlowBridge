@@ -4,6 +4,7 @@ import com.flowbridge.shared.audio.WavHeaderCodec
 import kotlinx.coroutines.test.runTest
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -145,6 +146,16 @@ class RetrofitSpeechBackendGatewayTest {
         val tooBig = gateway.processSpeech(config.copy(maxUploadBytes = 100L), "s6", wav)
         assertTrue(tooBig is SpeechBackendCallResult.Failure)
         assertEquals("UPLOAD_LIMIT_EXCEEDED", (tooBig as SpeechBackendCallResult.Failure).errorCode)
+
+        // Network read timeout -> ServiceUnavailable(BACKEND_TIMEOUT)
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        val netTimeout = gateway.processSpeech(
+            config.copy(connectTimeoutSeconds = 1L, readTimeoutSeconds = 1L, writeTimeoutSeconds = 1L),
+            "s7",
+            wav,
+        )
+        assertTrue(netTimeout is SpeechBackendCallResult.ServiceUnavailable)
+        assertEquals("BACKEND_TIMEOUT", (netTimeout as SpeechBackendCallResult.ServiceUnavailable).errorCode)
     }
 
     @Test

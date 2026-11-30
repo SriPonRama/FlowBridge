@@ -19,31 +19,26 @@ import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import com.flowbridge.companion.ui.components.FlowBridgeCard
 import com.flowbridge.companion.ui.components.FlowBridgeHeader
+import com.flowbridge.companion.ui.components.FlowBridgePrimaryButton
 import com.flowbridge.companion.ui.components.StatusPill
-import com.flowbridge.companion.ui.theme.AccentAmber
-import com.flowbridge.companion.ui.theme.AccentCyan
-import com.flowbridge.companion.ui.theme.AccentEmerald
-import com.flowbridge.companion.ui.theme.BorderSubtleDark
-import com.flowbridge.companion.ui.theme.SurfaceDark
-import com.flowbridge.companion.ui.theme.SurfaceElevatedDark
-import com.flowbridge.companion.ui.theme.TextPrimaryDark
-import com.flowbridge.companion.ui.theme.TextSecondaryDark
+import com.flowbridge.companion.ui.theme.FlowBridgeColors
+import com.flowbridge.companion.ui.theme.FlowBridgeRadii
+import com.flowbridge.companion.ui.theme.FlowBridgeSpacing
 
 @Composable
 fun WisprReplyTestScreen(
@@ -54,9 +49,9 @@ fun WisprReplyTestScreen(
     modifier: Modifier = Modifier,
 ) {
     val statusColor = when (uiState.status) {
-        WisprTestStatus.WAITING_FOR_DICTATION -> AccentAmber
-        WisprTestStatus.TEXT_RECEIVED -> AccentCyan
-        WisprTestStatus.PREVIEW_READY -> AccentEmerald
+        WisprTestStatus.WAITING_FOR_DICTATION -> FlowBridgeColors.GoldText
+        WisprTestStatus.TEXT_RECEIVED -> FlowBridgeColors.Violet
+        WisprTestStatus.PREVIEW_READY -> FlowBridgeColors.Success
     }
 
     Column(
@@ -64,178 +59,145 @@ fun WisprReplyTestScreen(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .imePadding()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+            .padding(FlowBridgeSpacing.lg),
+        verticalArrangement = Arrangement.spacedBy(FlowBridgeSpacing.md),
     ) {
         FlowBridgeHeader(
-            title = "Wispr Flow Integration Test",
-            subtitle = "Phase E1 • Accessibility Text Insertion Experiment",
+            title = "Wispr Integration Test",
+            subtitle = "Verify manual Wispr Flow Bubble insertion",
             connectionLabel = uiState.status.label,
             connectionColor = statusColor,
         )
 
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = SurfaceDark),
-            border = BorderStroke(1.dp, BorderSubtleDark),
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+        FlowBridgeCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "How to test",
+                    text = "Dictation Field",
                     style = MaterialTheme.typography.titleMedium,
                 )
-                Text(
-                    text = "Activate the official Wispr Flow Bubble on your phone, tap the text field below to focus it, and dictate a sentence to verify whether Wispr Flow inserts text via Android Accessibility.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondaryDark,
-                )
+                StatusPill(label = uiState.status.label, accentColor = statusColor)
             }
-        }
+            Text(
+                text = "Focus below and tap the official Wispr Flow Bubble",
+                style = MaterialTheme.typography.bodySmall,
+                color = FlowBridgeColors.MutedCharcoal,
+            )
 
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = SurfaceDark),
-            border = BorderStroke(1.dp, BorderSubtleDark),
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+            TextField(
+                value = uiState.fieldValue,
+                onValueChange = onValueChange,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 180.dp),
+                placeholder = {
+                    Text(
+                        text = "Tap here and dictate using Wispr Flow...",
+                        color = FlowBridgeColors.MutedCharcoal,
+                    )
+                },
+                singleLine = false,
+                minLines = 6,
+                maxLines = 12,
+                shape = RoundedCornerShape(FlowBridgeRadii.md),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = FlowBridgeColors.WarmGrey,
+                    unfocusedContainerColor = FlowBridgeColors.WarmGrey,
+                    focusedTextColor = FlowBridgeColors.Charcoal,
+                    unfocusedTextColor = FlowBridgeColors.Charcoal,
+                    cursorColor = FlowBridgeColors.Violet,
+                    focusedIndicatorColor = FlowBridgeColors.Violet,
+                    unfocusedIndicatorColor = FlowBridgeColors.WarmBorder,
+                ),
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "Dictation Editor",
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    StatusPill(
-                        label = uiState.status.label,
-                        accentColor = statusColor,
-                    )
-                }
-
-                TextField(
-                    value = uiState.fieldValue,
-                    onValueChange = onValueChange,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 180.dp),
-                    placeholder = {
-                        Text(
-                            text = "Tap here and dictate using Wispr Flow...",
-                            color = TextSecondaryDark,
-                        )
-                    },
-                    singleLine = false,
-                    minLines = 6,
-                    maxLines = 12,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = SurfaceElevatedDark,
-                        unfocusedContainerColor = SurfaceElevatedDark,
-                        focusedTextColor = TextPrimaryDark,
-                        unfocusedTextColor = TextPrimaryDark,
-                        cursorColor = AccentCyan,
-                        focusedIndicatorColor = AccentCyan,
-                        unfocusedIndicatorColor = BorderSubtleDark,
-                    ),
+                Text(
+                    text = "${uiState.characterCount} characters",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FlowBridgeColors.MutedCharcoal,
                 )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+                if (uiState.emptyPreviewNotice) {
                     Text(
-                        text = "${uiState.characterCount} characters",
+                        text = "Enter text before previewing",
                         style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondaryDark,
+                        color = FlowBridgeColors.GoldText,
                     )
-                    if (uiState.emptyPreviewNotice) {
-                        Text(
-                            text = "Enter or dictate text before previewing.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = AccentAmber,
-                        )
-                    }
                 }
+            }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(FlowBridgeSpacing.md),
+            ) {
+                OutlinedButton(
+                    onClick = onClearClick,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(FlowBridgeRadii.md),
+                    border = BorderStroke(1.dp, FlowBridgeColors.WarmBorder),
                 ) {
-                    OutlinedButton(
-                        onClick = onClearClick,
-                        modifier = Modifier.weight(1f),
-                        border = BorderStroke(1.dp, BorderSubtleDark),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Clear,
-                            contentDescription = null,
-                            tint = TextSecondaryDark,
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(text = "Clear", color = TextPrimaryDark)
-                    }
-
-                    Button(
-                        onClick = onPreviewClick,
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = AccentCyan,
-                            contentColor = Color(0xFF04131D),
-                        ),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Visibility,
-                            contentDescription = null,
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(text = "Preview", fontWeight = FontWeight.SemiBold)
-                    }
+                    Icon(Icons.Rounded.Clear, contentDescription = null, tint = FlowBridgeColors.Charcoal)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Clear", color = FlowBridgeColors.Charcoal)
                 }
+
+                FlowBridgePrimaryButton(
+                    text = "Preview",
+                    onClick = onPreviewClick,
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
 
         if (uiState.isPreviewVisible && uiState.previewText != null) {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = SurfaceDark),
-                border = BorderStroke(1.dp, AccentEmerald.copy(alpha = 0.45f)),
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+            FlowBridgeCard(borderColor = FlowBridgeColors.Success.copy(alpha = 0.4f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "Captured Preview",
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        StatusPill(
-                            label = "Preview ready",
-                            accentColor = AccentEmerald,
-                        )
-                    }
+                    Icon(Icons.Rounded.Visibility, contentDescription = null, tint = FlowBridgeColors.Success)
+                    Text(
+                        text = "Preview",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = FlowBridgeColors.Success,
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(FlowBridgeRadii.sm),
+                    color = FlowBridgeColors.WarmGrey,
+                ) {
                     Text(
                         text = uiState.previewText,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = TextPrimaryDark,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(FlowBridgeSpacing.md),
                     )
                 }
             }
+        }
+
+        Button(
+            onClick = {},
+            enabled = false,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(FlowBridgeRadii.md),
+            colors = ButtonDefaults.buttonColors(
+                disabledContainerColor = FlowBridgeColors.SoftBeige,
+                disabledContentColor = FlowBridgeColors.MutedCharcoal,
+            ),
+        ) {
+            Text(
+                text = "Test Only — No WhatsApp Message Sent",
+                fontWeight = FontWeight.Medium,
+            )
         }
     }
 }

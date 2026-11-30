@@ -35,7 +35,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import com.flowbridge.companion.wear.ui.theme.FlowBridgeWearPalette
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -104,7 +106,7 @@ fun WatchHomeScreen(
                         text = "FlowBridge",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
-                        color = WearAccentCyan,
+                        color = FlowBridgeWearPalette.VioletSoft,
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
@@ -317,8 +319,8 @@ fun WatchDetailScreen(
                                 )
                             },
                             colors = ChipDefaults.primaryChipColors(
-                                backgroundColor = WearAccentCyan,
-                                contentColor = WearBackground,
+                                backgroundColor = FlowBridgeWearPalette.Violet,
+                                contentColor = Color.White,
                             ),
                         )
                     }
@@ -484,8 +486,8 @@ fun WatchReplyFlowScreen(
                                 )
                             },
                             colors = ChipDefaults.primaryChipColors(
-                                backgroundColor = WearAccentCyan,
-                                contentColor = WearBackground,
+                                backgroundColor = FlowBridgeWearPalette.Violet,
+                                contentColor = Color.White,
                             ),
                         )
                     }
@@ -596,8 +598,8 @@ fun WatchReplyFlowScreen(
                             modifier = Modifier.fillMaxWidth(),
                             label = { Text("Review Reply", fontWeight = FontWeight.SemiBold) },
                             colors = ChipDefaults.primaryChipColors(
-                                backgroundColor = WearAccentCyan,
-                                contentColor = WearBackground,
+                                backgroundColor = FlowBridgeWearPalette.Violet,
+                                contentColor = Color.White,
                             ),
                         )
                     }
@@ -678,6 +680,81 @@ fun WatchReplyFlowScreen(
                     }
                 }
 
+                is WatchReplyFlowState.AudioReceivedOnPhone -> {
+                    item {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = null,
+                            tint = WearAccentCyan,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
+                    item {
+                        Text(
+                            text = "Audio Received (Phone)",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = WearAccentCyan,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                    item {
+                        Text(
+                            text = flowState.message,
+                            fontSize = 12.sp,
+                            color = WearTextPrimary,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                    item {
+                        CompactChip(
+                            onClick = onDone,
+                            label = { Text("Done") },
+                        )
+                    }
+                    item {
+                        CompactChip(
+                            onClick = onCancel,
+                            label = { Text("Cancel Session") },
+                        )
+                    }
+                }
+
+                is WatchReplyFlowState.PhoneWorkflowProgress -> {
+                    item {
+                        CircularProgressIndicator(indicatorColor = WearAccentCyan)
+                    }
+                    item {
+                        Text(
+                            text = "Phone: ${flowState.status.name.replace('_', ' ')}",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = WearAccentCyan,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                    item {
+                        Text(
+                            text = flowState.detail,
+                            fontSize = 12.sp,
+                            color = WearTextPrimary,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                    item {
+                        CompactChip(
+                            onClick = onDone,
+                            label = { Text("Done") },
+                        )
+                    }
+                    item {
+                        CompactChip(
+                            onClick = onCancel,
+                            label = { Text("Cancel Session") },
+                        )
+                    }
+                }
+
                 is WatchReplyFlowState.Completed -> {
                     item {
                         Icon(
@@ -693,7 +770,7 @@ fun WatchReplyFlowScreen(
                     }
                     item {
                         Text(
-                            text = if (flowState.success) "Success" else "Failed",
+                            text = if (flowState.success) "Reply Sent" else "Failed",
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (flowState.success) WearAccentEmerald else WearAccentRose,

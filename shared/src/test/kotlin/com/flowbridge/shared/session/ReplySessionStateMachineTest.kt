@@ -110,6 +110,16 @@ class ReplySessionStateMachineTest {
         )
         val sent = ReplySessionStateMachine.transition(sending, ReplySessionEvent.MarkSent(1_450L))
         assertEquals(ReplySessionStatus.SENT, sent.status)
+
+        // Phase F: Approval is also valid directly from AI_BRIDGING without forcing WISPR_PROCESSING.
+        val r2 = ReplySessionStateMachine.create("s-f", "id-f", "k-f", "Priya", 2_000L)
+        val rec2 = ReplySessionStateMachine.transition(r2, ReplySessionEvent.BeginRecording(2_100L))
+        val tx2 = ReplySessionStateMachine.transition(rec2, ReplySessionEvent.BeginTransfer(2_200L))
+        val ai2 = ReplySessionStateMachine.transition(tx2, ReplySessionEvent.BeginAiBridging(2_300L))
+        val wait2 = ReplySessionStateMachine.transition(ai2, ReplySessionEvent.ReadyForApproval("Final Wispr text", 2_400L))
+        val send2 = ReplySessionStateMachine.transition(wait2, ReplySessionEvent.BeginSending("Final Wispr text", 2_500L))
+        val done2 = ReplySessionStateMachine.transition(send2, ReplySessionEvent.MarkSent(2_600L))
+        assertEquals(ReplySessionStatus.SENT, done2.status)
     }
 
     @Test

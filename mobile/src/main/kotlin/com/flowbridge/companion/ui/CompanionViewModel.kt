@@ -10,6 +10,7 @@ import com.flowbridge.companion.data.models.PhaseAIntegrationPlaceholders
 import com.flowbridge.companion.data.repository.FlowBridgeServiceLocator
 import com.flowbridge.companion.network.HealthCheckResult
 import com.flowbridge.companion.network.SpeechBackendConfig
+import com.flowbridge.companion.orchestration.OrchestratedSessionSnapshot
 import com.flowbridge.companion.permissions.NotificationPermissionHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,7 +38,8 @@ class CompanionViewModel(
     private val repository = FlowBridgeServiceLocator.notificationRepository
     private val wearDataLayerManager = FlowBridgeServiceLocator.getWearDataLayerManager(application)
     private val backendConfigStore = FlowBridgeServiceLocator.getSpeechBackendConfigStore(application)
-    private val backendGateway = FlowBridgeServiceLocator.getSpeechBackendGateway()
+    private val backendGateway = FlowBridgeServiceLocator.getSpeechBackendGateway(application)
+    private val sessionOrchestrator = FlowBridgeServiceLocator.getSessionOrchestrator(application)
 
     private val hasNotificationAccess = MutableStateFlow(false)
     private val backendHealthSummary = MutableStateFlow<String?>(null)
@@ -59,12 +61,15 @@ class CompanionViewModel(
     }
 
     val uiState: StateFlow<CompanionUiState> = combine(
-        hasNotificationAccess,
-        repository.isListenerConnected,
-        wearDataLayerManager.watchConnectionState,
-        backendStatusFlow,
-        repository.notifications,
-        repository.replySessions,
+        listOf(
+            hasNotificationAccess,
+            repository.isListenerConnected,
+            wearDataLayerManager.watchConnectionState,
+            backendStatusFlow,
+            repository.notifications,
+            repository.replySessions,
+            sessionOrchestrator.sessionSnapshots,
+        ),
     ) { values ->
         val permissionGranted = values[0] as Boolean
         val listenerConnected = values[1] as Boolean
@@ -74,6 +79,10 @@ class CompanionViewModel(
         val notifications = values[4] as List<com.flowbridge.companion.data.models.WhatsAppNotificationRecord>
         @Suppress("UNCHECKED_CAST")
         val sessions = values[5] as List<com.flowbridge.shared.session.ReplySession>
+        @Suppress("UNCHECKED_CAST")
+        val snapshots = values[6] as Map<String, OrchestratedSessionSnapshot>
+
+        val orderedSnapshots = sessions.mapNotNull { snapshots[it.replySessionId] }
 
         CompanionUiState(
             hasNotificationAccess = permissionGranted,
@@ -85,6 +94,7 @@ class CompanionViewModel(
             backendUrlError = backend.urlError,
             recentNotifications = notifications,
             activeReplySessions = sessions,
+            orchestratedSessions = orderedSnapshots,
             integrationPlaceholders = PhaseAIntegrationPlaceholders.statusList,
             lastUpdatedMillis = repository.lastUpdatedMillis.value,
         )
@@ -135,12 +145,11 @@ class CompanionViewModel(
                 is HealthCheckResult.Reachable -> {
                     val sttReady = result.health.speechToText.configured
                     val ttsReady = result.health.textToSpeech.configured
-                    backendHealthOk.value = sttReady && ttsReady
-                    backendHealthSummary.value = if (sttReady && ttsReady) {
-                        "Reachable (${result.health.apiVersion}) • Google STT & TTS configured"
-                    } else {
-                        "Reachable (${result.health.apiVersion}) • Backend Google credentials NOT configured"
-                    }
+                    val authReady = result.health.auth?.configured == true
+                    backendHealthOk.value = sttReady && ttsReady && authReady
+                    val speechPart = if (sttReady && ttsReady) "Speech configured" else "Speech NOT configured"
+                    val authPart = if (authReady) "Auth configured" else "Auth NOT configured"
+                    backendHealthSummary.value = "Reachable (${result.health.apiVersion}) • $authPart • $speechPart"
                 }
 
                 is HealthCheckResult.Unavailable -> {

@@ -2,7 +2,7 @@ package com.flowbridge.companion.communication
 
 import android.util.Log
 import com.flowbridge.companion.data.repository.FlowBridgeServiceLocator
-import com.flowbridge.companion.reply.PhoneAudioTransferCoordinator
+import com.flowbridge.companion.orchestration.FlowBridgeSessionOrchestrator
 import com.flowbridge.shared.protocol.AudioReadyPayload
 import com.flowbridge.shared.protocol.AudioTransferResultPayload
 import com.flowbridge.shared.protocol.CancelReplyRequest
@@ -38,7 +38,10 @@ class PhoneWearListenerService : WearableListenerService() {
         super.onCapabilityChanged(capabilityInfo)
         val dataLayerManager = FlowBridgeServiceLocator.getWearDataLayerManager(applicationContext)
         serviceScope.launch {
-            dataLayerManager.refreshConnectionState()
+            val nodes = dataLayerManager.refreshConnectionState()
+            if (nodes.isNotEmpty()) {
+                dataLayerManager.syncNotificationsToWatch()
+            }
         }
     }
 
@@ -49,8 +52,7 @@ class PhoneWearListenerService : WearableListenerService() {
 
         val dataLayerManager = FlowBridgeServiceLocator.getWearDataLayerManager(applicationContext)
         val coordinator = FlowBridgeServiceLocator.getReplyCoordinator(applicationContext)
-        val audioCoordinator = FlowBridgeServiceLocator.getAudioTransferCoordinator(applicationContext)
-        val speechCoordinator = FlowBridgeServiceLocator.getSpeechProcessingCoordinator(applicationContext)
+        val orchestrator = FlowBridgeServiceLocator.getSessionOrchestrator(applicationContext)
         val sourceNodeId = messageEvent.sourceNodeId
 
         val envelope = WearProtocolCodec.decodeEnvelope(messageEvent.data).getOrElse { ex ->
@@ -65,8 +67,7 @@ class PhoneWearListenerService : WearableListenerService() {
                 envelope = envelope,
                 dataLayerManager = dataLayerManager,
                 coordinator = coordinator,
-                audioCoordinator = audioCoordinator,
-                speechCoordinator = speechCoordinator,
+                orchestrator = orchestrator,
             )
         }
     }
@@ -76,8 +77,7 @@ class PhoneWearListenerService : WearableListenerService() {
         envelope: WearMessageEnvelope,
         dataLayerManager: PhoneWearDataLayerManager,
         coordinator: com.flowbridge.companion.reply.WhatsAppReplyCoordinator,
-        audioCoordinator: PhoneAudioTransferCoordinator,
-        speechCoordinator: com.flowbridge.companion.reply.SpeechProcessingCoordinator,
+        orchestrator: FlowBridgeSessionOrchestrator,
     ) {
         when (envelope.command) {
             WearCommand.GET_MESSAGES -> {
@@ -170,6 +170,11 @@ class PhoneWearListenerService : WearableListenerService() {
                 }
 
                 val result = coordinator.sendApprovedReply(request)
+                if (result.success) {
+                    orchestrator.launchBackendSpeechAndNotifyWatch(request.replySessionId)?.cancel()
+                    FlowBridgeServiceLocator.getSpeechProcessingCoordinator(applicationContext)
+                        .cleanupCompletedSession(request.replySessionId)
+                }
                 dataLayerManager.sendCommand(
                     nodeId = sourceNodeId,
                     command = if (result.success) WearCommand.REPLY_SENT else WearCommand.REPLY_FAILED,
@@ -183,7 +188,7 @@ class PhoneWearListenerService : WearableListenerService() {
                     envelope,
                     RecordingStartedPayload.serializer(),
                 ).getOrNull() ?: return
-                audioCoordinator.onRecordingStarted(payload)
+                orchestrator.onWatchRecordingStarted(payload)
             }
 
             WearCommand.AUDIO_READY -> {
@@ -201,31 +206,17 @@ class PhoneWearListenerService : WearableListenerService() {
                     return
                 }
 
-                val assetBytes = dataLayerManager.readAndDeleteAudioAsset(payload.assetDataPath)
-                    .getOrElse { error ->
-                        val result = audioCoordinator.receiveAudioForSession(payload, null)
-                        dataLayerManager.sendCommand(
-                            nodeId = sourceNodeId,
-                            command = WearCommand.AUDIO_FAILED,
-                            serializer = AudioTransferResultPayload.serializer(),
-                            payload = result.copy(
-                                errorMessage = error.message ?: result.errorMessage,
-                            ),
-                        )
-                        return
-                    }
-
-                val result = audioCoordinator.receiveAudioForSession(payload, assetBytes)
+                val result = orchestrator.handleWatchAudioReady(
+                    payload = payload,
+                    fetchAssetBytes = { path -> dataLayerManager.readAndDeleteAudioAsset(path) },
+                    autoStartSpeechBackend = true,
+                )
                 dataLayerManager.sendCommand(
                     nodeId = sourceNodeId,
                     command = if (result.success) WearCommand.AUDIO_RECEIVED else WearCommand.AUDIO_FAILED,
                     serializer = AudioTransferResultPayload.serializer(),
                     payload = result,
                 )
-                if (result.success) {
-                    speechCoordinator.onWatchAudioStored(payload.replySessionId)
-                    speechCoordinator.processSessionAudioAsync(payload.replySessionId)
-                }
             }
 
             WearCommand.CANCEL_REPLY -> {
@@ -233,9 +224,10 @@ class PhoneWearListenerService : WearableListenerService() {
                     envelope,
                     CancelReplyRequest.serializer(),
                 ).getOrNull() ?: return
-                coordinator.cancelReplySession(request)
-                audioCoordinator.cleanupAudioForSession(request.replySessionId)
-                speechCoordinator.cancelAndCleanup(request.replySessionId)
+                orchestrator.cancelReplySession(
+                    replySessionId = request.replySessionId,
+                    reason = request.reason ?: "Cancelled by user on watch",
+                )
             }
 
             else -> {

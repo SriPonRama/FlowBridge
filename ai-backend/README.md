@@ -34,12 +34,22 @@ pytest
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
+| `STT_PROVIDER` | `google_cloud` | Speech-to-Text provider (`google_cloud` or `gemini`) |
+| `TTS_PROVIDER` | `google_cloud` | Text-to-Speech provider (`google_cloud` or `gemini`) |
 | `GOOGLE_APPLICATION_CREDENTIALS` | *(empty)* | Path to Google Cloud Service Account JSON (keep outside Git) |
 | `GOOGLE_CLOUD_PROJECT` | *(empty)* | Google Cloud project ID |
 | `GOOGLE_STT_LANGUAGE_CODE` | `en-US` | Recognition language for intermediate transcription |
 | `GOOGLE_TTS_LANGUAGE_CODE` | `en-US` | Synthesis language |
 | `GOOGLE_TTS_VOICE_NAME` | `en-US-Standard-C` | Google Cloud TTS voice |
 | `GOOGLE_TTS_SPEAKING_RATE` | `1.0` | Speaking rate (`0.25`–`4.0`) |
+| `GEMINI_API_KEY` | *(empty)* | Google AI Studio / Gemini API key (server-side only) |
+| `GEMINI_API_VERSION` | `v1beta` | Gemini API version |
+| `GEMINI_STT_MODEL` | `gemini-3.5-transcribe` | Gemini STT model ID |
+| `GEMINI_STT_TRANSCRIPTION_MODE` | `verbatim` | Transcription mode (`verbatim` or `smart`) |
+| `GEMINI_TTS_MODEL` | `gemini-3.8-flash-tts` | Gemini TTS model ID |
+| `GEMINI_TTS_VOICE_NAME` | `Kore` | Gemini prebuilt TTS voice |
+| `GEMINI_TTS_STYLE` | `clear, natural, conversational neutral pace` | Natural-language `speech_metadata` style hint |
+| `GEMINI_STATELESS_STORE` | `true` | Sends `store=False` on Gemini Interactions requests |
 | `MAX_AUDIO_FILE_SIZE` | `1920044` | Max WAV bytes (`44` + `60s * 32,000 B/s`) matching `:shared` `WavAudioSpec` |
 | `MAX_AUDIO_DURATION_SECONDS` | `60` | Max recording duration in seconds |
 | `API_HOST` | `127.0.0.1` | Uvicorn bind host |

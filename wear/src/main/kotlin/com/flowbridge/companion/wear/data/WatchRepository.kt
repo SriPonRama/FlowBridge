@@ -4,9 +4,11 @@ import android.content.Context
 import com.flowbridge.companion.wear.communication.WatchWearDataLayerClient
 import com.flowbridge.shared.protocol.AudioTransferResultPayload
 import com.flowbridge.shared.protocol.PolishedTextPayload
+import com.flowbridge.shared.protocol.ProcessingStatusPayload
 import com.flowbridge.shared.protocol.ReplyDeliveryResultPayload
 import com.flowbridge.shared.protocol.ReplySessionCreatedPayload
 import com.flowbridge.shared.protocol.SharedNotificationSummary
+import com.flowbridge.shared.session.ReplySessionStatus
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -47,6 +49,21 @@ sealed interface WatchReplyFlowState {
         val senderName: String,
         val byteSize: Long,
         val durationMillis: Long,
+    ) : WatchReplyFlowState
+
+    data class AudioReceivedOnPhone(
+        val replySessionId: String,
+        val notificationKey: String,
+        val senderName: String,
+        val message: String,
+    ) : WatchReplyFlowState
+
+    data class PhoneWorkflowProgress(
+        val replySessionId: String,
+        val notificationKey: String,
+        val senderName: String,
+        val status: ReplySessionStatus,
+        val detail: String,
     ) : WatchReplyFlowState
 
     data class Composing(
@@ -192,27 +209,75 @@ class WatchRepository {
         }
 
         val sender = payload.senderName.ifBlank { currentSenderName(current) }
-        val durationSecs = payload.durationMillis / 1000.0
-        val kb = payload.storedByteSize / 1024.0
-        val detail = if (payload.success) {
-            String.format(
+        if (payload.success) {
+            val durationSecs = payload.durationMillis / 1000.0
+            val kb = payload.storedByteSize / 1024.0
+            val detail = String.format(
                 Locale.getDefault(),
-                "Voice audio received by phone (%.1fs, %.1f KB) for %s.",
+                "Voice audio received by phone (%.1fs, %.1f KB) for %s. Continue in FlowBridge on phone (not sent to WhatsApp yet).",
                 durationSecs,
                 kb,
                 sender,
             )
+            _replyFlowState.value = WatchReplyFlowState.AudioReceivedOnPhone(
+                replySessionId = payload.replySessionId,
+                notificationKey = payload.notificationKey,
+                senderName = sender,
+                message = detail,
+            )
         } else {
-            payload.errorMessage ?: "Phone rejected the audio transfer."
+            _replyFlowState.value = WatchReplyFlowState.Completed(
+                replySessionId = payload.replySessionId,
+                notificationKey = payload.notificationKey,
+                senderName = sender,
+                success = false,
+                message = payload.errorMessage ?: "Phone rejected the audio transfer.",
+            )
+        }
+    }
+
+    fun onProcessingStatusUpdate(payload: ProcessingStatusPayload) {
+        val current = _replyFlowState.value
+        val activeSessionId = currentSessionId(current)
+        if (!activeSessionId.isNullOrBlank() && activeSessionId != payload.replySessionId) {
+            return
         }
 
-        _replyFlowState.value = WatchReplyFlowState.Completed(
-            replySessionId = payload.replySessionId,
-            notificationKey = payload.notificationKey,
-            senderName = sender,
-            success = payload.success,
-            message = detail,
-        )
+        val sender = currentSenderName(current)
+        val notificationKey = currentNotificationKey(current).orEmpty()
+        when (payload.status) {
+            ReplySessionStatus.FAILED,
+            ReplySessionStatus.CANCELLED -> {
+                _replyFlowState.value = WatchReplyFlowState.Completed(
+                    replySessionId = payload.replySessionId,
+                    notificationKey = notificationKey,
+                    senderName = sender,
+                    success = false,
+                    message = payload.detail ?: "Reply session ${payload.status.name.lowercase()}.",
+                )
+            }
+
+            ReplySessionStatus.SENT -> {
+                // Wait for explicit REPLY_SENT payload before showing final delivery confirmation.
+                _replyFlowState.value = WatchReplyFlowState.PhoneWorkflowProgress(
+                    replySessionId = payload.replySessionId,
+                    notificationKey = notificationKey,
+                    senderName = sender,
+                    status = ReplySessionStatus.SENDING,
+                    detail = payload.detail ?: "Confirming WhatsApp delivery...",
+                )
+            }
+
+            else -> {
+                _replyFlowState.value = WatchReplyFlowState.PhoneWorkflowProgress(
+                    replySessionId = payload.replySessionId,
+                    notificationKey = notificationKey,
+                    senderName = sender,
+                    status = payload.status,
+                    detail = payload.detail ?: "Phone status: ${payload.status.name}",
+                )
+            }
+        }
     }
 
     fun updateDraftText(draftText: String) {
@@ -306,6 +371,8 @@ class WatchRepository {
     fun currentSessionId(state: WatchReplyFlowState = _replyFlowState.value): String? = when (state) {
         is WatchReplyFlowState.RecordingVoice -> state.replySessionId
         is WatchReplyFlowState.TransferringAudio -> state.replySessionId
+        is WatchReplyFlowState.AudioReceivedOnPhone -> state.replySessionId
+        is WatchReplyFlowState.PhoneWorkflowProgress -> state.replySessionId
         is WatchReplyFlowState.Composing -> state.replySessionId
         is WatchReplyFlowState.PreparingApproval -> state.replySessionId
         is WatchReplyFlowState.AwaitingApproval -> state.replySessionId
@@ -318,6 +385,8 @@ class WatchRepository {
         is WatchReplyFlowState.StartingSession -> state.notificationKey
         is WatchReplyFlowState.RecordingVoice -> state.notificationKey
         is WatchReplyFlowState.TransferringAudio -> state.notificationKey
+        is WatchReplyFlowState.AudioReceivedOnPhone -> state.notificationKey
+        is WatchReplyFlowState.PhoneWorkflowProgress -> state.notificationKey
         is WatchReplyFlowState.Composing -> state.notificationKey
         is WatchReplyFlowState.PreparingApproval -> state.notificationKey
         is WatchReplyFlowState.AwaitingApproval -> state.notificationKey
@@ -330,6 +399,8 @@ class WatchRepository {
         is WatchReplyFlowState.StartingSession -> state.senderName
         is WatchReplyFlowState.RecordingVoice -> state.senderName
         is WatchReplyFlowState.TransferringAudio -> state.senderName
+        is WatchReplyFlowState.AudioReceivedOnPhone -> state.senderName
+        is WatchReplyFlowState.PhoneWorkflowProgress -> state.senderName
         is WatchReplyFlowState.Composing -> state.senderName
         is WatchReplyFlowState.PreparingApproval -> state.senderName
         is WatchReplyFlowState.AwaitingApproval -> state.senderName

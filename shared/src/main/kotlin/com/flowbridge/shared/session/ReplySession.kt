@@ -141,12 +141,15 @@ object ReplySessionStateMachine {
             }
 
             is ReplySessionEvent.ReadyForApproval -> {
-                // Allow approval from CREATED (Phase B plain text), TRANSFERRING (Phase E2 editor), or WISPR_PROCESSING.
+                // Allow approval from CREATED (Phase B), TRANSFERRING (Phase C/E2),
+                // AI_BRIDGING (Phase D/E3-E4 backend completed without fake WISPR_PROCESSING),
+                // or WISPR_PROCESSING.
                 requireStatus(
                     session,
                     event,
                     ReplySessionStatus.CREATED,
                     ReplySessionStatus.TRANSFERRING,
+                    ReplySessionStatus.AI_BRIDGING,
                     ReplySessionStatus.WISPR_PROCESSING,
                 )
                 require(event.polishedText.isNotBlank()) { "Polished text must not be blank" }

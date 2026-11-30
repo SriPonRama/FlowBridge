@@ -5,6 +5,7 @@ import com.flowbridge.companion.wear.data.WatchServiceLocator
 import com.flowbridge.shared.protocol.AudioTransferResultPayload
 import com.flowbridge.shared.protocol.MessageListPayload
 import com.flowbridge.shared.protocol.PolishedTextPayload
+import com.flowbridge.shared.protocol.ProcessingStatusPayload
 import com.flowbridge.shared.protocol.ReplyDeliveryResultPayload
 import com.flowbridge.shared.protocol.ReplySessionCreatedPayload
 import com.flowbridge.shared.protocol.WearCommand
@@ -34,7 +35,10 @@ class WatchWearListenerService : WearableListenerService() {
         super.onCapabilityChanged(capabilityInfo)
         val client = WatchServiceLocator.getDataLayerClient(applicationContext)
         serviceScope.launch {
-            client.refreshPhoneConnection()
+            val node = client.refreshPhoneConnection()
+            if (node != null) {
+                client.hydrateFromDataLayerAndRequestRefresh()
+            }
         }
     }
 
@@ -104,6 +108,13 @@ class WatchWearListenerService : WearableListenerService() {
                 WearProtocolCodec.decodePayload(envelope, AudioTransferResultPayload.serializer())
                     .onSuccess { payload ->
                         repository.onAudioTransferResult(payload)
+                    }
+            }
+
+            WearCommand.PROCESSING_STATUS -> {
+                WearProtocolCodec.decodePayload(envelope, ProcessingStatusPayload.serializer())
+                    .onSuccess { payload ->
+                        repository.onProcessingStatusUpdate(payload)
                     }
             }
 

@@ -329,14 +329,18 @@ class WatchViewModel(
             is WatchReplyFlowState.Composing,
             is WatchReplyFlowState.AwaitingApproval -> cancelTimeout()
 
+            is WatchReplyFlowState.PhoneWorkflowProgress -> cancelTimeout()
+
+            is WatchReplyFlowState.AudioReceivedOnPhone,
             is WatchReplyFlowState.Completed -> {
                 cancelTimeout()
                 activeRecordingSessionId = null
                 val fileToDelete = activeAudioFile
                 activeAudioFile = null
-                if (state.replySessionId.isNotBlank()) {
+                val sessionId = repository.currentSessionId(state)
+                if (!sessionId.isNullOrBlank()) {
                     viewModelScope.launch {
-                        dataLayerClient.cleanupSessionAudio(state.replySessionId, fileToDelete)
+                        dataLayerClient.cleanupSessionAudio(sessionId, fileToDelete)
                     }
                 } else {
                     voiceRecorder.deleteTempFile(fileToDelete)

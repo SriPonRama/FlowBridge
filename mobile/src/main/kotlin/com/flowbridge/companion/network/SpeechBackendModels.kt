@@ -29,6 +29,7 @@ data class BackendHealthResponse(
     val speechToText: BackendIntegrationReadiness,
     @SerialName("text_to_speech")
     val textToSpeech: BackendIntegrationReadiness,
+    val auth: BackendIntegrationReadiness? = null,
 )
 
 @Serializable

@@ -1,5 +1,6 @@
 package com.flowbridge.companion.network
 
+import com.flowbridge.companion.auth.AuthTokenException
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -10,6 +11,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import java.io.IOException
+import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
 import java.util.logging.Logger
 
@@ -45,7 +47,11 @@ interface SpeechBackendGateway {
     ): SpeechBackendCallResult
 }
 
-class RetrofitSpeechBackendGateway : SpeechBackendGateway {
+class RetrofitSpeechBackendGateway(
+    private val accessTokenProvider: (suspend (forceRefresh: Boolean) -> Result<String>)? = null,
+    private val onUnauthorizedSession: (suspend () -> Unit)? = null,
+    private val failedTokenAwareProvider: (suspend (forceRefresh: Boolean, failedAccessToken: String?) -> Result<String>)? = null,
+) : SpeechBackendGateway {
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -71,6 +77,10 @@ class RetrofitSpeechBackendGateway : SpeechBackendGateway {
             }
         } catch (ce: CancellationException) {
             throw ce
+        } catch (_: SocketTimeoutException) {
+            HealthCheckResult.Unavailable(
+                "Speech backend health check timed out after ${config.connectTimeoutSeconds}s/${config.readTimeoutSeconds}s.",
+            )
         } catch (ex: IOException) {
             HealthCheckResult.Unavailable("Speech backend unreachable: ${ex.message ?: "connection failed"}")
         } catch (ex: SerializationException) {
@@ -111,6 +121,28 @@ class RetrofitSpeechBackendGateway : SpeechBackendGateway {
             )
         }
 
+        val hasTokenProvider = failedTokenAwareProvider != null || accessTokenProvider != null
+        var currentAccessToken: String? = null
+        val authHeader = if (hasTokenProvider) {
+            val token = requestAccessToken(forceRefresh = false).getOrElse { error ->
+                if ((error as? AuthTokenException)?.isAuthRejected == false) {
+                    return SpeechBackendCallResult.ServiceUnavailable(
+                        errorCode = "BACKEND_UNAVAILABLE",
+                        message = error.message ?: "Cannot reach authentication server.",
+                    )
+                }
+                return SpeechBackendCallResult.Failure(
+                    errorCode = "AUTHENTICATION_REQUIRED",
+                    message = error.message ?: "Authentication required to access speech backend.",
+                    httpStatus = 401,
+                )
+            }
+            currentAccessToken = token
+            "Bearer $token"
+        } else {
+            null
+        }
+
         val sessionBody = replySessionId.toRequestBody(TEXT_PLAIN_MEDIA_TYPE)
         val audioBody = wavBytes.toRequestBody(WAV_MEDIA_TYPE)
         val safeFileName = "reply_${replySessionId.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(24)}.wav"
@@ -121,12 +153,49 @@ class RetrofitSpeechBackendGateway : SpeechBackendGateway {
         )
 
         return try {
-            // Log only non-sensitive metadata (no audio contents, transcripts, or credentials).
+            // Log only non-sensitive metadata (no audio contents, transcripts, tokens, or credentials).
             logger.fine("Uploading WAV audio session=${replySessionId.take(8)} bytes=${wavBytes.size}")
-            val response = api.processSpeech(
+            var response = api.processSpeech(
+                authorization = authHeader,
                 replySessionId = sessionBody,
                 audioFile = audioPart,
             )
+
+            // Automatic 1-time refresh & retry on expired access token when authenticated.
+            if (response.code() == 401 && hasTokenProvider) {
+                val retryResult = requestAccessToken(
+                    forceRefresh = true,
+                    failedAccessToken = currentAccessToken,
+                )
+                val retryError = retryResult.exceptionOrNull()
+                if (retryError != null) {
+                    if ((retryError as? AuthTokenException)?.isAuthRejected == false) {
+                        return SpeechBackendCallResult.ServiceUnavailable(
+                            errorCode = "BACKEND_UNAVAILABLE",
+                            message = retryError.message ?: "Cannot reach authentication server to refresh session.",
+                        )
+                    }
+                    return SpeechBackendCallResult.Failure(
+                        errorCode = "AUTHENTICATION_REQUIRED",
+                        message = retryError.message ?: "Session expired. Please log in again.",
+                        httpStatus = 401,
+                    )
+                }
+
+                val retryToken = retryResult.getOrThrow()
+                val retryBody = wavBytes.toRequestBody(WAV_MEDIA_TYPE)
+                val retryPart = MultipartBody.Part.createFormData(
+                    name = PART_AUDIO_FILE,
+                    filename = safeFileName,
+                    body = retryBody,
+                )
+                response = api.processSpeech(
+                    authorization = "Bearer $retryToken",
+                    replySessionId = replySessionId.toRequestBody(TEXT_PLAIN_MEDIA_TYPE),
+                    audioFile = retryPart,
+                )
+            }
+
             if (response.isSuccessful) {
                 val body = response.body()
                 if (body == null) {
@@ -139,6 +208,9 @@ class RetrofitSpeechBackendGateway : SpeechBackendGateway {
                     SpeechBackendCallResult.Success(body)
                 }
             } else {
+                if (response.code() == 401) {
+                    onUnauthorizedSession?.invoke()
+                }
                 mapHttpError(
                     httpCode = response.code(),
                     rawErrorBody = response.errorBody()?.string(),
@@ -146,6 +218,11 @@ class RetrofitSpeechBackendGateway : SpeechBackendGateway {
             }
         } catch (ce: CancellationException) {
             throw ce
+        } catch (_: SocketTimeoutException) {
+            SpeechBackendCallResult.ServiceUnavailable(
+                errorCode = "BACKEND_TIMEOUT",
+                message = "Speech backend request timed out after ${config.readTimeoutSeconds}s.",
+            )
         } catch (ex: IOException) {
             SpeechBackendCallResult.ServiceUnavailable(
                 errorCode = "BACKEND_UNAVAILABLE",
@@ -187,6 +264,14 @@ class RetrofitSpeechBackendGateway : SpeechBackendGateway {
             )
         }
     }
+
+    private suspend fun requestAccessToken(
+        forceRefresh: Boolean,
+        failedAccessToken: String? = null,
+    ): Result<String> =
+        failedTokenAwareProvider?.invoke(forceRefresh, failedAccessToken)
+            ?: accessTokenProvider?.invoke(forceRefresh)
+            ?: Result.failure(IllegalStateException("No access token provider configured."))
 
     private fun createApi(config: SpeechBackendConfig): Result<SpeechBackendApi> {
         val normalizedUrl = SpeechBackendConfig.validateAndNormalizeBaseUrl(config.baseUrl)

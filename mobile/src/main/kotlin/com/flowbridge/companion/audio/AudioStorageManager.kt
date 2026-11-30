@@ -21,6 +21,8 @@ data class StoredAudioRecord(
  * Validates and stores incoming watch voice audio strictly inside app-private storage.
  */
 interface AudioStorageManager {
+    fun registerActiveReadGuard(guard: (String) -> Boolean) {}
+
     fun validateMetadata(payload: AudioReadyPayload, actualByteSize: Int): Result<Unit>
 
     fun storeValidatedAudio(
@@ -35,11 +37,21 @@ interface AudioStorageManager {
 }
 
 class PrivateCacheAudioStorageManager(
-    context: Context,
-    private val rootDir: File = File(context.applicationContext.cacheDir, AUDIO_CACHE_DIR),
+    private val rootDir: File,
 ) : AudioStorageManager {
 
+    constructor(context: Context) : this(
+        File(context.applicationContext.cacheDir, AUDIO_CACHE_DIR),
+    )
+
     private val records = mutableMapOf<String, StoredAudioRecord>()
+
+    @Volatile
+    private var activeReadGuard: (String) -> Boolean = { false }
+
+    override fun registerActiveReadGuard(guard: (String) -> Boolean) {
+        activeReadGuard = guard
+    }
 
     override fun validateMetadata(payload: AudioReadyPayload, actualByteSize: Int): Result<Unit> {
         if (payload.replySessionId.isBlank()) {
@@ -141,6 +153,9 @@ class PrivateCacheAudioStorageManager(
 
     @Synchronized
     override fun deleteAudioForSession(replySessionId: String): Boolean {
+        if (activeReadGuard(replySessionId)) {
+            return false
+        }
         records.remove(replySessionId)
         val file = sessionFile(replySessionId)
         return if (file.exists()) file.delete() else false
@@ -148,9 +163,17 @@ class PrivateCacheAudioStorageManager(
 
     @Synchronized
     override fun clearAllAudio() {
-        records.clear()
+        val protectedPaths = records.keys
+            .filter { activeReadGuard(it) }
+            .map { sessionFile(it).absolutePath }
+            .toSet()
+        records.keys.removeAll { !activeReadGuard(it) }
         if (rootDir.exists()) {
-            rootDir.listFiles()?.forEach { runCatching { it.delete() } }
+            rootDir.listFiles()?.forEach { file ->
+                if (file.absolutePath !in protectedPaths) {
+                    runCatching { file.delete() }
+                }
+            }
         }
     }
 
