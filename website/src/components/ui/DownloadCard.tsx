@@ -13,14 +13,14 @@ const platformMeta = {
     label: 'Android App',
     sub: 'Companion & review interface',
     icon: Smartphone,
-    req: 'Android 10.0+',
+    req: 'Android 8.0+ (API 26)',
     color: 'from-forest-700 to-forest-800',
   },
   wearos: {
     label: 'Wear OS App',
     sub: 'Voice recording on your wrist',
     icon: Watch,
-    req: 'Wear OS 3.0+',
+    req: 'Wear OS 3.0+ (API 30)',
     color: 'from-forest-800 to-forest-900',
   },
 }
@@ -28,6 +28,7 @@ const platformMeta = {
 export function DownloadCard({ platform, config, comingSoonMessage }: DownloadCardProps) {
   const meta = platformMeta[platform]
   const Icon = meta.icon
+  const isReady = config.available && Boolean(config.url)
 
   return (
     <div className={`glass-card rounded-3xl p-8 flex flex-col gap-6 hover:border-gold-500/25 transition-colors duration-300`}>
@@ -46,12 +47,19 @@ export function DownloadCard({ platform, config, comingSoonMessage }: DownloadCa
         Requires {meta.req}
       </div>
 
-      {config.available ? (
-        <Button href={config.url!} variant="primary" className="w-full" external>
-          <Download size={16} />
-          Download {config.version && `v${config.version}`}
-          {config.fileSize && <span className="text-xs opacity-70 ml-1">({config.fileSize})</span>}
-        </Button>
+      {isReady ? (
+        <div className="flex flex-col gap-2">
+          <Button href={config.url!} variant="primary" className="w-full" external>
+            <Download size={16} />
+            Download {config.version && `v${config.version}`}
+            {config.fileSize && <span className="text-xs opacity-70 ml-1">({config.fileSize})</span>}
+          </Button>
+          {config.sha256 && (
+            <p className="text-[11px] font-mono text-ivory-200/45 break-all">
+              SHA-256: {config.sha256}
+            </p>
+          )}
+        </div>
       ) : (
         <div className="flex flex-col gap-3">
           <div className="flex items-center gap-2 text-sm text-gold-400 bg-gold-500/10 border border-gold-500/20 rounded-xl px-4 py-3">

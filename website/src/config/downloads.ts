@@ -1,11 +1,19 @@
 // Downloads configuration
-// Set available: true and provide version/url/fileSize when releasing APKs
+// To publish signed release APKs hosted on GitHub Releases:
+// 1. Create a GitHub Release tag (e.g. v1.0.0-beta.1) and upload both signed APKs:
+//    - flowbridge-android-v1.0.0-beta.1.apk
+//    - flowbridge-wearos-v1.0.0-beta.1.apk
+// 2. Replace `url` with the exact GitHub Releases asset URL:
+//    https://github.com/SriPonRama/FlowBridge/releases/download/<tag>/<apk-filename>
+// 3. Populate `version`, `fileSize`, `sha256`, and `releaseDate`.
+// 4. Set `available: true` only after verifying both `url` and `sha256` match the signed release artifacts.
 
 export interface DownloadConfig {
   available: boolean
   version: string | null
   fileSize: string | null
   url: string | null
+  sha256: string | null
   releaseDate: string | null
 }
 
@@ -21,6 +29,7 @@ export const downloads: DownloadsConfig = {
     version: null,
     fileSize: null,
     url: null,
+    sha256: null,
     releaseDate: null,
   },
   wearos: {
@@ -28,8 +37,9 @@ export const downloads: DownloadsConfig = {
     version: null,
     fileSize: null,
     url: null,
+    sha256: null,
     releaseDate: null,
   },
   comingSoonMessage:
-    'FlowBridge is currently in private beta. Join the waitlist to be notified when downloads are available.',
+    'Signed release APKs are being prepared for GitHub Releases. Downloads will activate once verified release assets are published.',
 }
