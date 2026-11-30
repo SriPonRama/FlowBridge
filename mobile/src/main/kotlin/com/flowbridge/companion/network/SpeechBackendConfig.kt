@@ -20,8 +20,8 @@ data class SpeechBackendConfig(
     val maxUploadBytes: Long = WavAudioSpec.MAX_WAV_BYTES,
 ) {
     companion object {
-        // Works with `adb reverse tcp:8000 tcp:8000` over USB on physical TECNO devices.
-        const val DEFAULT_BASE_URL = "http://127.0.0.1:8000/"
+        // Default production FastAPI backend URL (overridable at runtime in Welcome/Auth or Settings).
+        const val DEFAULT_BASE_URL = "https://flowbridge-api.onrender.com/"
         const val DEFAULT_CONNECT_TIMEOUT_SECONDS = 10L
         const val DEFAULT_READ_TIMEOUT_SECONDS = 30L
         const val DEFAULT_WRITE_TIMEOUT_SECONDS = 20L
