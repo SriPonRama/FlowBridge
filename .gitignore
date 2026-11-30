@@ -15,6 +15,7 @@ build/
 .kotlin/
 local.properties
 *.apk
+!website/public/downloads/flowbridge.apk
 *.aab
 *.keystore
 *.jks

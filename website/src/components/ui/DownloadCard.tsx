@@ -49,7 +49,13 @@ export function DownloadCard({ platform, config, comingSoonMessage }: DownloadCa
 
       {isReady ? (
         <div className="flex flex-col gap-2">
-          <Button href={config.url!} variant="primary" className="w-full" external>
+          <Button
+            href={config.url!}
+            variant="primary"
+            className="w-full"
+            external={config.url!.startsWith('http')}
+            download={!config.url!.startsWith('http')}
+          >
             <Download size={16} />
             Download {config.version && `v${config.version}`}
             {config.fileSize && <span className="text-xs opacity-70 ml-1">({config.fileSize})</span>}

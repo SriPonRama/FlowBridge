@@ -13,6 +13,7 @@ interface ButtonProps {
   disabled?: boolean
   className?: string
   external?: boolean
+  download?: boolean | string
 }
 
 const variantStyles: Record<Variant, string> = {
@@ -41,6 +42,7 @@ export function Button({
   disabled,
   className = '',
   external = false,
+  download,
 }: ButtonProps) {
   const base = `inline-flex items-center justify-center gap-2 font-medium transition-all duration-200 cursor-pointer select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-gold-500 focus-visible:ring-offset-2 focus-visible:ring-offset-forest-900 disabled:opacity-50 disabled:cursor-not-allowed ${variantStyles[variant]} ${sizeStyles[size]} ${className}`
 
@@ -48,6 +50,7 @@ export function Button({
     return (
       <motion.a
         href={href}
+        download={download}
         target={external ? '_blank' : undefined}
         rel={external ? 'noopener noreferrer' : undefined}
         className={base}

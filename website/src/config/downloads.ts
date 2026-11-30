@@ -25,12 +25,12 @@ export interface DownloadsConfig {
 
 export const downloads: DownloadsConfig = {
   android: {
-    available: false,
-    version: null,
-    fileSize: null,
-    url: null,
-    sha256: null,
-    releaseDate: null,
+    available: true,
+    version: '1.0.0-beta.1',
+    fileSize: '2.0 MB',
+    url: '/downloads/flowbridge.apk',
+    sha256: '7d637b8386b99f815ae670dbfba162ed05b0327f4b5d8b3751b7b102423dc490',
+    releaseDate: '2026-11-30',
   },
   wearos: {
     available: false,
